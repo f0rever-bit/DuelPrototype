@@ -39,7 +39,7 @@ public class FX : MonoBehaviour
         bladeClashClip = MakeBladeClash();
         thudSource.clip = MakeThud();
         zapSource.clip = MakeZap();
-        swingSource.clip = MakeSwordSwing();
+        swingSource.clip = Resources.Load<AudioClip>("Audio/SwordSwing");
         foreach (var src in new[] { clankSource, thudSource, zapSource, swingSource })
         {
             src.playOnAwake = false;
@@ -89,7 +89,6 @@ public class FX : MonoBehaviour
         if (bladeClashClip != null) Destroy(bladeClashClip);
         if (thudSource != null) Destroy(thudSource.clip);
         if (zapSource != null) Destroy(zapSource.clip);
-        if (swingSource != null) Destroy(swingSource.clip);
     }
 
     // ---------- Тряска камери ----------
@@ -477,19 +476,6 @@ public class FX : MonoBehaviour
               + 0.35f * Mathf.Sin(2f * Mathf.PI * 2600f * t)
               + 0.7f * noise) * env;
     });
-
-    AudioClip MakeSwordSwing()
-    {
-        const float duration = 0.20f;
-        float air = 0f;
-        return MakeClip("sword swing", duration, t =>
-        {
-            air = Mathf.Lerp(air, Random.value * 2f - 1f, 0.24f);
-            float envelope = Mathf.Sin(Mathf.PI * t / duration);
-            float edge = Mathf.Sin(2f * Mathf.PI * (680f * t - 950f * t * t));
-            return envelope * envelope * (air * 0.72f + edge * 0.14f);
-        });
-    }
 
     AudioClip MakeBladeClash() => MakeClip("blade clash", 0.29f, t =>
     {

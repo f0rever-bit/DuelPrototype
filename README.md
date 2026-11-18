@@ -43,3 +43,7 @@
 
 Всі таймінги (вікно парирування, кулдауни, телеграфи) виносяться в інспектор —
 компоненти **Player Combat** та **Boss AI**.
+
+## Звук
+
+- Замах меча — адаптований запис `swish-7.wav` із [Swishes Sound Pack](https://opengameart.org/content/swishes-sound-pack) від artisticdude (CC0).
