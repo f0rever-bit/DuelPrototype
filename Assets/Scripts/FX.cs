@@ -8,6 +8,7 @@
 // ============================================================
 using System.Collections;
 using UnityEngine;
+using UnityEngine.UI;
 
 public class FX : MonoBehaviour
 {
@@ -68,6 +69,50 @@ public class FX : MonoBehaviour
     public void AddShake(float amount)
     {
         if (CameraShake.Instance != null) CameraShake.Instance.AddShake(amount);
+    }
+
+    // ---------- Короткий "пінч" зуму камери (ефект удару) ----------
+    public void PunchFOV(float amount)
+    {
+        if (CameraShake.Instance != null) CameraShake.Instance.PunchFOV(amount);
+    }
+
+    // Пил з-під ніг боса під час руху
+    public void SmallDust(Vector3 pos)
+    {
+        Burst(pos + Vector3.up * 0.1f, new Color(0.45f, 0.44f, 0.48f), new Color(0.3f, 0.3f, 0.34f), 6, 1.6f, 0.1f, 0.35f, 1.5f);
+    }
+
+    // ---------- Ударна хвиля-кільце на землі (слем блискавки, добивання) ----------
+    public void SpawnRing(Vector3 pos, Color c, float maxDiameter, float duration)
+    {
+        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        Destroy(go.GetComponent<Collider>());
+        go.name = "ShockRing";
+        var r = go.GetComponent<Renderer>();
+        var m = new Material(VertexColorShader());
+        SetColor(m, c);
+        r.material = m;
+        go.transform.position = pos + new Vector3(0f, 0.06f, 0f);   // трохи над підлогою
+        go.transform.localScale = new Vector3(maxDiameter * 0.25f, 0.05f, maxDiameter * 0.25f);
+        StartCoroutine(RingRoutine(go, m, c, maxDiameter, duration));
+    }
+
+    IEnumerator RingRoutine(GameObject go, Material m, Color c, float maxDiameter, float duration)
+    {
+        float t = 0f;
+        while (t < 1f && go != null)
+        {
+            t += Time.deltaTime / Mathf.Max(0.01f, duration);
+            float k = Mathf.Min(t, 1f);
+            float e = 1f - (1f - k) * (1f - k);                     // ease-out: швидко розлітається
+            float d = Mathf.Lerp(maxDiameter * 0.25f, maxDiameter, e);
+            go.transform.localScale = new Vector3(d, 0.05f, d);
+            Color cc = c; cc.a = 1f - k;                            // і зникає
+            SetColor(m, cc);
+            yield return null;
+        }
+        if (go != null) Destroy(go);
     }
 
     // ---------- Іскри при парируванні ----------
@@ -237,6 +282,58 @@ public class FX : MonoBehaviour
         if (beam != null) Destroy(beam);
     }
 
+    // ---------- Числа шкоди, що вилітають над бійцями ----------
+    Canvas popupCanvas;
+    Camera mainCam;
+
+    public void DamageText(string msg, Vector3 worldPos, Color color, float size = 34f)
+    {
+        EnsurePopupCanvas();
+        if (mainCam == null) mainCam = Camera.main;
+        if (mainCam == null || popupCanvas == null) return;
+
+        GameObject go = new GameObject("FX_Popup", typeof(RectTransform), typeof(Text));
+        go.transform.SetParent(popupCanvas.transform, false);
+        var rt = (RectTransform)go.transform;
+        rt.sizeDelta = new Vector2(420f, 90f);
+
+        Text t = go.GetComponent<Text>();
+        t.font = GetFont();
+        t.fontSize = Mathf.RoundToInt(size);
+        t.fontStyle = FontStyle.Bold;
+        t.color = color;
+        t.alignment = TextAnchor.MiddleCenter;
+        t.horizontalOverflow = HorizontalWrapMode.Overflow;
+        t.verticalOverflow = VerticalWrapMode.Overflow;
+        t.raycastTarget = false;
+        t.text = msg;
+
+        // Чорна обводка — щоб текст читався на будь-якому фоні
+        var outline = go.AddComponent<Outline>();
+        outline.effectColor = new Color(0f, 0f, 0f, 0.9f);
+        outline.effectDistance = new Vector2(2.5f, -2.5f);
+
+        var popup = go.AddComponent<DamagePopup>();
+        popup.Init(rt, t, worldPos, color, mainCam);
+    }
+
+    void EnsurePopupCanvas()
+    {
+        if (popupCanvas != null) return;
+        GameObject go = new GameObject("FX_PopupCanvas");
+        popupCanvas = go.AddComponent<Canvas>();
+        popupCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        popupCanvas.sortingOrder = 20;   // поверх основного UI
+    }
+
+    static Font GetFont()
+    {
+        Font f = null;
+        try { f = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); } catch { f = null; }
+        if (f == null) f = Font.CreateDynamicFontFromOSFont("Arial", 20);
+        return f;
+    }
+
     // ---------- Синтез звуків ----------
     AudioClip MakeClip(string name, float duration, System.Func<float, float> sample)
     {
@@ -312,5 +409,44 @@ public class FX : MonoBehaviour
     {
         if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
         else if (m.HasProperty("_Color")) m.SetColor("_Color", c);
+    }
+}
+
+// Один вилітаючий напис шкоди: пливе вгору, пульсує розміром, зникає
+public class DamagePopup : MonoBehaviour
+{
+    RectTransform rt;
+    Text text;
+    Vector3 worldPos;
+    Color color;
+    Camera cam;
+    float age;
+    float ttl = 0.9f;
+
+    public void Init(RectTransform rect, Text t, Vector3 spawnWorldPos, Color c, Camera mainCam)
+    {
+        rt = rect;
+        text = t;
+        worldPos = spawnWorldPos;
+        color = c;
+        cam = mainCam;
+        rt.position = cam.WorldToScreenPoint(worldPos);
+    }
+
+    void Update()
+    {
+        age += Time.deltaTime;
+        worldPos += Vector3.up * 1.6f * Time.deltaTime;          // спливає вгору
+        rt.position = cam.WorldToScreenPoint(worldPos);
+
+        float k = age / ttl;
+        float a = k > 0.6f ? 1f - (k - 0.6f) / 0.4f : 1f;         // зникає в кінці
+        Color c = color; c.a = a;
+        text.color = c;
+
+        float punch = 1f + 0.5f * Mathf.Exp(-age * 8f);           // сплеск розміру на старті
+        rt.localScale = Vector3.one * punch;
+
+        if (age >= ttl) Destroy(gameObject);
     }
 }

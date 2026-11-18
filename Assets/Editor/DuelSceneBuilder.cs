@@ -50,13 +50,34 @@ public static class DuelSceneBuilder
         GameObject bossGO = Prim(PrimitiveType.Capsule, "Boss", new Vector3(5f, 1.5f, 0f), new Vector3(1.5f, 1.5f, 1.5f), new Color(0.6f, 0.15f, 0.12f), null);
         bossGO.transform.rotation = Quaternion.Euler(0f, -90f, 0f);    // обличчям до гравця
 
+        // ---------- "Броня" боса з примітивів (все ще примітиви по ТЗ) ----------
+        Prim(PrimitiveType.Cube, "Boss_Head", new Vector3(0f, 0.6f, 0f), new Vector3(0.47f, 0.4f, 0.47f), new Color(0.35f, 0.12f, 0.1f), bossGO.transform);
+        Prim(PrimitiveType.Cube, "Boss_Helm", new Vector3(0f, 0.78f, 0f), new Vector3(0.56f, 0.26f, 0.56f), new Color(0.16f, 0.15f, 0.19f), bossGO.transform);
+        GameObject hornL = Prim(PrimitiveType.Cube, "Boss_HornL", new Vector3(0.16f, 0.95f, -0.03f), new Vector3(0.05f, 0.22f, 0.05f), new Color(0.85f, 0.8f, 0.68f), bossGO.transform);
+        hornL.transform.localRotation = Quaternion.Euler(0f, 0f, 20f);
+        GameObject hornR = Prim(PrimitiveType.Cube, "Boss_HornR", new Vector3(-0.16f, 0.95f, -0.03f), new Vector3(0.05f, 0.22f, 0.05f), new Color(0.85f, 0.8f, 0.68f), bossGO.transform);
+        hornR.transform.localRotation = Quaternion.Euler(0f, 0f, -20f);
+        Prim(PrimitiveType.Cube, "Boss_ShoulderL", new Vector3(0.42f, 0.35f, 0f), new Vector3(0.22f, 0.12f, 0.3f), new Color(0.2f, 0.17f, 0.22f), bossGO.transform);
+        Prim(PrimitiveType.Cube, "Boss_ShoulderR", new Vector3(-0.42f, 0.35f, 0f), new Vector3(0.22f, 0.12f, 0.3f), new Color(0.2f, 0.17f, 0.22f), bossGO.transform);
+        Prim(PrimitiveType.Cube, "Boss_Eyes", new Vector3(0f, 0.6f, 0.26f), new Vector3(0.26f, 0.04f, 0.02f), new Color(1.8f, 0.45f, 0.4f), bossGO.transform);   // HDR — світяться через bloom
+
         GameObject pivot = new GameObject("WeaponPivot");
         pivot.transform.SetParent(bossGO.transform, false);
         pivot.transform.localPosition = new Vector3(0f, 0.1f, 0f);
 
+        // Катана з трьох примітивів: лезо + гарда + руків'я
         GameObject weapon = Prim(PrimitiveType.Cube, "Weapon", Vector3.zero, Vector3.one, new Color(0.75f, 0.75f, 0.80f), pivot.transform);
-        weapon.transform.localPosition = new Vector3(0f, 0.85f, 1.25f);
-        weapon.transform.localScale = new Vector3(0.28f, 0.28f, 1.3f);
+        weapon.transform.localPosition = new Vector3(0f, 0.85f, 1.55f);
+        weapon.transform.localScale = new Vector3(0.2f, 0.2f, 1.9f);
+
+        GameObject guard = Prim(PrimitiveType.Cube, "Weapon_Guard", Vector3.zero, Vector3.one, new Color(0.65f, 0.5f, 0.2f), pivot.transform);
+        guard.transform.localPosition = new Vector3(0f, 0.85f, 0.62f);
+        guard.transform.localScale = new Vector3(0.36f, 0.36f, 0.07f);
+
+        GameObject handle = Prim(PrimitiveType.Cylinder, "Weapon_Handle", Vector3.zero, Vector3.one, new Color(0.25f, 0.13f, 0.1f), pivot.transform);
+        handle.transform.localPosition = new Vector3(0f, 0.85f, 0.32f);
+        handle.transform.localScale = new Vector3(0.14f, 0.5f, 0.14f);
+        handle.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);   // вздовж леза
 
         BossAI boss = bossGO.AddComponent<BossAI>();
 
@@ -109,7 +130,7 @@ public static class DuelSceneBuilder
     {
         string[] names =
         {
-            "Player", "Boss", "WeaponPivot", "FX", "UI",
+            "Player", "Boss", "WeaponPivot", "FX", "UI", "FX_PopupCanvas",
             "Arena_Floor", "Wall_N", "Wall_S", "Wall_E", "Wall_W",
             "Pillar_NE", "Pillar_NW", "Pillar_SE", "Pillar_SW", "EventSystem_Duel"
         };
@@ -317,7 +338,7 @@ public static class DuelSceneBuilder
         trail.minVertexDistance = 0.04f;
         trail.numCapVertices = 2;
         trail.alignment = LineAlignment.View;
-        trail.widthCurve = AnimationCurve.Constant(0f, 1f, 0.12f);
+        trail.widthCurve = AnimationCurve.Constant(0f, 1f, 0.2f);
         Gradient g = new Gradient();
         g.SetKeys(
             new[] { new GradientColorKey(new Color(1f, 0.85f, 0.4f), 0f), new GradientColorKey(new Color(1f, 0.45f, 0.1f), 1f) },

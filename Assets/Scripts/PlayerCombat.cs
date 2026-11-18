@@ -117,6 +117,14 @@ public class PlayerCombat : MonoBehaviour
             fx.AddShake(0.3f);                              // легка тряска камери
             ScalePunch(new Vector3(1.12f, 1.12f, 1.12f), 0.18f);
             boss.AddPosture(boss.parryPostureGain);
+
+            // Числа, ударна хвиля та "пінч" зуму (juice)
+            fx.DamageText("ПАРИРУВАННЯ!", transform.position + Vector3.up * 1.7f, Color.white, 40f);
+            fx.DamageText("+" + boss.parryPostureGain.ToString("0"),
+                          boss.transform.position + Vector3.up * 2.8f,
+                          new Color(1f, 0.84f, 0.3f), 34f);
+            fx.SpawnRing(transform.position + Vector3.down * 0.94f, new Color(1f, 0.84f, 0.3f), 2.4f, 0.35f);
+            fx.PunchFOV(3f);
         }
         else
         {
@@ -148,6 +156,9 @@ public class PlayerCombat : MonoBehaviour
         if (ui != null) { ui.SetHP(hp, maxHealth); ui.FlashDamage(); }
         if (electric) fx.Zap(); else fx.Thud();
         fx.AddShake(0.5f);   // тряска при влучанні
+        fx.DamageText("-" + amount, transform.position + Vector3.up * 1.5f,
+                      electric ? new Color(0.35f, 0.8f, 1f) : new Color(1f, 0.35f, 0.3f), 36f);
+        fx.PunchFOV(1.6f);
         if (hp <= 0) Die();
     }
 

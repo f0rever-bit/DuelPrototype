@@ -2,6 +2,7 @@
 // CameraShake.cs — тряска камери ("trauma"-модель: чим сильніший
 // удар, тим довше і сильніше трясе). Викликається через FX.AddShake().
 // ============================================================
+using System.Collections;
 using UnityEngine;
 
 public class CameraShake : MonoBehaviour
@@ -17,6 +18,8 @@ public class CameraShake : MonoBehaviour
         Instance = this;
         basePos = transform.position;
         baseRot = transform.rotation;
+        camComponent = GetComponent<Camera>();
+        if (camComponent != null) baseFov = camComponent.fieldOfView;
     }
 
     void OnDestroy()
@@ -27,6 +30,35 @@ public class CameraShake : MonoBehaviour
     public void AddShake(float amount)
     {
         trauma = Mathf.Clamp01(trauma + amount);
+    }
+
+    // ---------- Короткий "пінч" зуму (FOV) — ефект удару камерою ----------
+    Camera camComponent;
+    float baseFov = -1f;
+    Coroutine fovRoutine;
+
+    public void PunchFOV(float amount)
+    {
+        if (camComponent == null) camComponent = GetComponent<Camera>();
+        if (camComponent == null) return;
+        if (baseFov < 0f) baseFov = camComponent.fieldOfView;
+        if (fovRoutine != null) StopCoroutine(fovRoutine);
+        fovRoutine = StartCoroutine(FovRoutine(amount));
+    }
+
+    IEnumerator FovRoutine(float amount)
+    {
+        camComponent.fieldOfView = baseFov - amount;      // різкий "вкид" зуму
+        float t = 0f;
+        while (t < 1f)
+        {
+            t += Time.unscaledDeltaTime / 0.35f;          // плавне повернення в реальному часі
+            float k = 1f - (1f - Mathf.Clamp01(t)) * (1f - Mathf.Clamp01(t));
+            camComponent.fieldOfView = Mathf.Lerp(baseFov - amount, baseFov, k);
+            yield return null;
+        }
+        camComponent.fieldOfView = baseFov;
+        fovRoutine = null;
     }
 
     void LateUpdate()
