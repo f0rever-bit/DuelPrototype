@@ -61,6 +61,12 @@ public class BossAI : MonoBehaviour
         ("Slash2", 0.42f, 0.28f, 0.52f, 0.48f, 0.48f),
         ("Spin",   0.60f, 0.51f, 1.00f, 0.44f, 0.51f)
     };
+    static readonly int[][] Combos =
+    {
+        new[] { 0, 1, 2 },
+        new[] { 2, 0, 1 }
+    };
+
     const string Idle = "Idle";
     Material bodyMaterial, bladeMaterial;
     Color baseBody, baseBlade;
@@ -76,6 +82,7 @@ public class BossAI : MonoBehaviour
     bool counterQueued;
     float counterResetAt;
     int parryStreak;
+    int nextComboIndex;
     const int ParriesBeforeRetreat = 2;
 
     bool CanFight => !dead && !stunned && player != null && player.alive;
@@ -123,11 +130,14 @@ public class BossAI : MonoBehaviour
         yield return new WaitForSeconds(0.65f);
         while (CanFight)
         {
-            for (int i = 0; i < Swings.Length && CanFight; i++)
+            int[] combo = Combos[nextComboIndex];
+            nextComboIndex = (nextComboIndex + 1) % Combos.Length;
+            foreach (int swingIndex in combo)
             {
+                if (!CanFight) yield break;
                 yield return Approach();
                 if (!CanFight) yield break;
-                yield return MeleeAttack(i);
+                yield return MeleeAttack(swingIndex);
                 if (!CanFight) yield break;
                 if (parryStreak == ParriesBeforeRetreat)
                 {
