@@ -7,6 +7,7 @@
 // ============================================================
 using System.IO;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -20,6 +21,15 @@ public static class DuelSceneBuilder
     [MenuItem("Tools/1 — Зібрати арену дуелі (один клік)")]
     public static void Build()
     {
+        // Ця гілка проєкту збирає арену з Mixamo-моделей
+        if (!Directory.Exists("Assets/Models/Mixamo"))
+        {
+            EditorUtility.DisplayDialog("Немає Mixamo-моделей",
+                "Папка Assets/Models/Mixamo відсутня.\n" +
+                "Скопіюй туди Y Bot.fbx та файли анімацій з mixamo.com.", "OK");
+            return;
+        }
+
         ClearOld();
 
         SetupCameraAndLight();
@@ -39,45 +49,36 @@ public static class DuelSceneBuilder
         Prim(PrimitiveType.Cube, "Pillar_SE", new Vector3(6.5f, 1.5f, -6.5f), new Vector3(0.8f, 3f, 0.8f), pillarColor, null);
         Prim(PrimitiveType.Cube, "Pillar_SW", new Vector3(-6.5f, 1.5f, -6.5f), new Vector3(0.8f, 3f, 0.8f), pillarColor, null);
 
-        // ---------- Гравець (синя капсула) ----------
-        GameObject playerGO = Prim(PrimitiveType.Capsule, "Player", new Vector3(-5f, 1f, 0f), Vector3.one, new Color(0.2f, 0.5f, 1f), null);
-        playerGO.transform.rotation = Quaternion.Euler(0f, 90f, 0f);   // обличчям до боса
+        // ---------- Mixamo: риги + контролери анімації ----------
+        PrepareMixamo();
+        var bossCtrl = MakeController("Assets/Models/DuelBoss.controller", BossStates());
+        var playerCtrl = MakeController("Assets/Models/DuelPlayer.controller", PlayerStates());
+
+        // ---------- Гравець (модель Y Bot, дивиться на боса) ----------
+        GameObject playerGO = SpawnCharacter("Y Bot.fbx", "Player", new Vector3(-5f, 0f, 0f), 90f, Vector3.one, new Color(0.75f, 0.85f, 1f));
         Rigidbody rb = playerGO.AddComponent<Rigidbody>();
         rb.constraints = RigidbodyConstraints.FreezeRotation;
+        CapsuleCollider pc = playerGO.AddComponent<CapsuleCollider>();
+        pc.center = new Vector3(0f, 0.9f, 0f); pc.radius = 0.35f; pc.height = 1.8f;
         PlayerCombat player = playerGO.AddComponent<PlayerCombat>();
+        player.anim = SetupAnimator(playerGO, playerCtrl);
 
-        // ---------- Бос (велика червона капсула + куб-зброя) ----------
-        GameObject bossGO = Prim(PrimitiveType.Capsule, "Boss", new Vector3(5f, 1.5f, 0f), new Vector3(1.5f, 1.5f, 1.5f), new Color(0.6f, 0.15f, 0.12f), null);
-        bossGO.transform.rotation = Quaternion.Euler(0f, -90f, 0f);    // обличчям до гравця
+        // Катана гравця (менша, у праву руку)
+        Transform pHand = FindDeep(playerGO.transform, "mixamorig:RightHand");
+        if (pHand != null) MakeKatana(pHand, 0.65f, new Color(0.85f, 0.85f, 0.9f));
 
-        // ---------- "Броня" боса з примітивів (все ще примітиви по ТЗ) ----------
-        Prim(PrimitiveType.Cube, "Boss_Head", new Vector3(0f, 0.6f, 0f), new Vector3(0.47f, 0.4f, 0.47f), new Color(0.35f, 0.12f, 0.1f), bossGO.transform);
-        Prim(PrimitiveType.Cube, "Boss_Helm", new Vector3(0f, 0.78f, 0f), new Vector3(0.56f, 0.26f, 0.56f), new Color(0.16f, 0.15f, 0.19f), bossGO.transform);
-        GameObject hornL = Prim(PrimitiveType.Cube, "Boss_HornL", new Vector3(0.16f, 0.95f, -0.03f), new Vector3(0.05f, 0.22f, 0.05f), new Color(0.85f, 0.8f, 0.68f), bossGO.transform);
-        hornL.transform.localRotation = Quaternion.Euler(0f, 0f, 20f);
-        GameObject hornR = Prim(PrimitiveType.Cube, "Boss_HornR", new Vector3(-0.16f, 0.95f, -0.03f), new Vector3(0.05f, 0.22f, 0.05f), new Color(0.85f, 0.8f, 0.68f), bossGO.transform);
-        hornR.transform.localRotation = Quaternion.Euler(0f, 0f, -20f);
-        Prim(PrimitiveType.Cube, "Boss_ShoulderL", new Vector3(0.42f, 0.35f, 0f), new Vector3(0.22f, 0.12f, 0.3f), new Color(0.2f, 0.17f, 0.22f), bossGO.transform);
-        Prim(PrimitiveType.Cube, "Boss_ShoulderR", new Vector3(-0.42f, 0.35f, 0f), new Vector3(0.22f, 0.12f, 0.3f), new Color(0.2f, 0.17f, 0.22f), bossGO.transform);
-        Prim(PrimitiveType.Cube, "Boss_Eyes", new Vector3(0f, 0.6f, 0.26f), new Vector3(0.26f, 0.04f, 0.02f), new Color(1.8f, 0.45f, 0.4f), bossGO.transform);   // HDR — світяться через bloom
+        // ---------- Бос (модель Y Bot ×1.5, дивиться на гравця) ----------
+        GameObject bossGO = SpawnCharacter("Y Bot.fbx", "Boss", new Vector3(5f, 0f, 0f), -90f, Vector3.one * 1.5f, new Color(0.55f, 0.18f, 0.15f));
+        Rigidbody brb = bossGO.AddComponent<Rigidbody>();
+        brb.constraints = RigidbodyConstraints.FreezeRotation;
+        CapsuleCollider bc = bossGO.AddComponent<CapsuleCollider>();
+        bc.center = new Vector3(0f, 0.9f, 0f); bc.radius = 0.35f; bc.height = 1.8f;
+        Animator bAnim = SetupAnimator(bossGO, bossCtrl);
 
-        GameObject pivot = new GameObject("WeaponPivot");
-        pivot.transform.SetParent(bossGO.transform, false);
-        pivot.transform.localPosition = new Vector3(0f, 0.1f, 0f);
-
-        // Катана з трьох примітивів: лезо + гарда + руків'я
-        GameObject weapon = Prim(PrimitiveType.Cube, "Weapon", Vector3.zero, Vector3.one, new Color(0.75f, 0.75f, 0.80f), pivot.transform);
-        weapon.transform.localPosition = new Vector3(0f, 0.85f, 1.55f);
-        weapon.transform.localScale = new Vector3(0.2f, 0.2f, 1.9f);
-
-        GameObject guard = Prim(PrimitiveType.Cube, "Weapon_Guard", Vector3.zero, Vector3.one, new Color(0.65f, 0.5f, 0.2f), pivot.transform);
-        guard.transform.localPosition = new Vector3(0f, 0.85f, 0.62f);
-        guard.transform.localScale = new Vector3(0.36f, 0.36f, 0.07f);
-
-        GameObject handle = Prim(PrimitiveType.Cylinder, "Weapon_Handle", Vector3.zero, Vector3.one, new Color(0.25f, 0.13f, 0.1f), pivot.transform);
-        handle.transform.localPosition = new Vector3(0f, 0.85f, 0.32f);
-        handle.transform.localScale = new Vector3(0.14f, 0.5f, 0.14f);
-        handle.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);   // вздовж леза
+        // Катана боса в праву руку (телеграфи фарбують лезо)
+        Transform bHand = FindDeep(bossGO.transform, "mixamorig:RightHand");
+        GameObject weapon = MakeKatana(bHand != null ? bHand : bossGO.transform, 1f, new Color(0.75f, 0.75f, 0.8f));
+        Transform weaponPivot = weapon.transform.parent;
 
         BossAI boss = bossGO.AddComponent<BossAI>();
 
@@ -95,9 +96,10 @@ public static class DuelSceneBuilder
         boss.player = player;
         boss.ui = ui;
         boss.fx = fx;
-        boss.weaponPivot = pivot.transform;
+        boss.anim = bAnim;
+        boss.weaponPivot = weaponPivot;
         boss.weaponRenderer = weapon.GetComponent<Renderer>();
-        boss.bossRenderer = bossGO.GetComponent<Renderer>();
+        boss.bossRenderer = bossGO.GetComponentInChildren<SkinnedMeshRenderer>();
         boss.weaponTrail = SetupWeaponTrail(weapon);
 
         // ---------- Juice: туман та bloom (світіння телеграфів/блискавки) ----------
@@ -115,14 +117,8 @@ public static class DuelSceneBuilder
         EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(path, true) };
 
         Debug.Log("[DuelSceneBuilder] Арена готова! Натисни Play.");
-        EditorUtility.DisplayDialog("Арена готова!",
-            "Сцену зібрано і збережено (Assets/Scenes/DuelScene).\n\n" +
-            "Натисни ▶ Play і бийся!\n\n" +
-            "ПКМ — парирування (0.18 с)\n" +
-            "ПРОБІЛ — стрибок\n" +
-            "ЛКМ у повітрі — відбити блискавку\n" +
-            "ЛКМ по оглушеному босу — добивання\n" +
-            "R — рестарт", "Круто!");
+        // Модальне вікно прибрано: воно блокує головний потік редактора
+        // і не дає MCP-мосту (і автотестам) продовжити роботу після збірки.
     }
 
     // Видалити об'єкти від попереднього запуску (щоб можна было запускати повторно)
@@ -368,5 +364,162 @@ public static class DuelSceneBuilder
             bloom.scatter.value = 0.7f;
             EditorUtility.SetDirty(profile);
         }
+    }
+
+    // ============================================================
+    //                    MIXAMO-МОДЕЛІ ТА АНІМАЦІЇ
+    // ============================================================
+
+    // Налаштувати всі FBX у Assets/Models/Mixamo як Humanoid (один раз)
+    static void PrepareMixamo()
+    {
+        foreach (string f in Directory.GetFiles("Assets/Models/Mixamo", "*.fbx"))
+        {
+            string p = f.Replace('\\', '/');
+            var imp = AssetImporter.GetAtPath(p) as ModelImporter;
+            if (imp != null && imp.animationType != ModelImporterAnimationType.Human)
+            {
+                imp.animationType = ModelImporterAnimationType.Human;
+                imp.SaveAndReimport();
+            }
+        }
+    }
+
+    // Опис одного стану аніматора: ім'я стану, FBX-файл, швидкість
+    struct AnimState
+    {
+        public string state, file;
+        public float speed;
+        public AnimState(string s, string f, float sp) { state = s; file = f; speed = sp; }
+    }
+
+    // Стани боса
+    static AnimState[] BossStates() => new AnimState[]
+    {
+        new AnimState("Idle",      "great sword idle.fbx",            1f),
+        new AnimState("Walk",      "great sword walk.fbx",            1f),
+        new AnimState("Slash1",    "great sword slash.fbx",           0.85f),
+        new AnimState("Slash2",    "great sword slash (3).fbx",       0.85f),
+        new AnimState("Spin",      "great sword high spin attack.fbx",0.7f),
+        new AnimState("CastSpell", "Standing 2H Cast Spell 01.fbx",   0.9f),
+        new AnimState("Stagger",   "great sword impact.fbx",          0.8f),
+        new AnimState("Death",     "two handed sword death.fbx",      1f),
+    };
+
+    // Стани гравця
+    static AnimState[] PlayerStates() => new AnimState[]
+    {
+        new AnimState("Idle",    "Y Bot@Breathing Idle.fbx",           1f),
+        new AnimState("Jump",    "great sword jump.fbx",               1.2f),
+        new AnimState("Parry",   "great sword blocking (2).fbx",       1.6f),
+        new AnimState("Flinch",  "great sword impact (2).fbx",         1.2f),
+        new AnimState("Reverse", "Standing 2H Magic Attack 01.fbx",    1.1f),
+        new AnimState("Death",   "two handed sword death (2).fbx",     1f),
+    };
+
+    // Створити AnimatorController з перелічених станів
+    static RuntimeAnimatorController MakeController(string assetPath, AnimState[] states)
+    {
+        if (AssetDatabase.LoadAssetAtPath<Object>(assetPath) != null)
+            AssetDatabase.DeleteAsset(assetPath);
+
+        var ctrl = AnimatorController.CreateAnimatorControllerAtPath(assetPath);
+        var sm = ctrl.layers[0].stateMachine;
+        bool first = true;
+        int i = 0;
+        foreach (var s in states)
+        {
+            string clipPath = "Assets/Models/Mixamo/" + s.file;
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clipPath);
+            if (clip == null)
+            {
+                Debug.LogWarning("[Builder] Не знайдено кліп: " + clipPath);
+                continue;
+            }
+            var st = sm.AddState(s.state, new Vector3(20f + 140f * (i % 4), 20f + 80f * (i / 4), 0f));
+            st.motion = clip;
+            st.speed = s.speed;
+            if (first) { sm.defaultState = st; first = false; }
+            i++;
+        }
+        AssetDatabase.SaveAssets();
+        return ctrl;
+    }
+
+    // Поставити модель Y Bot на сцену, перекрасити в URP-матеріал
+    static GameObject SpawnCharacter(string fileName, string goName, Vector3 pos, float yawDeg, Vector3 scale, Color tint)
+    {
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Mixamo/" + fileName);
+        GameObject go = (GameObject)Object.Instantiate(prefab, pos, Quaternion.Euler(0f, yawDeg, 0f));
+        go.name = goName;
+        go.transform.localScale = scale;
+
+        // Стандартний шейдер Mixamo рожевий у URP — ставимо URP/Lit
+        Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+        if (lit == null) lit = PickShader();
+        var mat = new Material(lit);
+        SetColor(mat, tint);
+        if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.15f);
+        foreach (var r in go.GetComponentsInChildren<Renderer>())
+            r.sharedMaterial = mat;
+        return go;
+    }
+
+    // Додати Animator з аватаром Y Bot (без нього Humanoid-анімації не пойдуть)
+    // ВАЖЛИВО: у Unity 6 інстанс FBX вже має компонент Animator — використовуємо його
+    static Animator SetupAnimator(GameObject go, RuntimeAnimatorController ctrl)
+    {
+        var a = go.GetComponent<Animator>();
+        if (a == null) a = go.AddComponent<Animator>();
+        a.runtimeAnimatorController = ctrl;
+        a.avatar = LoadAvatar("Assets/Models/Mixamo/Y Bot.fbx");
+        a.applyRootMotion = false;
+        return a;
+    }
+
+    static Avatar LoadAvatar(string fbxPath)
+    {
+        foreach (var obj in AssetDatabase.LoadAllAssetsAtPath(fbxPath))
+            if (obj is Avatar av) return av;
+        return null;
+    }
+
+    // Знайти трансформ на будь-якій глибині по імені (кістка "mixamorig:RightHand")
+    static Transform FindDeep(Transform parent, string name)
+    {
+        if (parent.name == name) return parent;
+        foreach (Transform child in parent)
+        {
+            var r = FindDeep(child, name);
+            if (r != null) return r;
+        }
+        return null;
+    }
+
+    // Катана з трьох примітивів у праву руку (лезо + гарда + руків'я)
+    // s — множник розміру (бос 1.0, гравець 0.65)
+    static GameObject MakeKatana(Transform hand, float s, Color steel)
+    {
+        GameObject pivot = new GameObject("WeaponPivot");
+        pivot.transform.SetParent(hand, false);
+        pivot.transform.localPosition = Vector3.zero;
+        pivot.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);   // лезо вздовж кисті
+
+        GameObject weapon = Prim(PrimitiveType.Cube, "Weapon",
+            new Vector3(0f, 0f, 1.25f * s), new Vector3(0.18f * s, 0.18f * s, 1.8f * s), steel, pivot.transform);
+
+        Prim(PrimitiveType.Cube, "Weapon_Guard",
+            new Vector3(0f, 0f, 0.55f * s), new Vector3(0.3f * s, 0.3f * s, 0.07f * s), new Color(0.65f, 0.5f, 0.2f), pivot.transform);
+
+        GameObject handle = Prim(PrimitiveType.Cylinder, "Weapon_Handle",
+            new Vector3(0f, 0f, 0.25f * s), new Vector3(0.12f * s, 0.45f * s, 0.12f * s), new Color(0.25f, 0.13f, 0.1f), pivot.transform);
+        handle.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);   // вздовж леза
+
+        // КРИТИЧНО: зброю не має колайдерів, інакше вона ФІЗИЧНО штовхає
+        // суперника і конфліктує з тілом власника (ламає стрибок)
+        foreach (var c in pivot.GetComponentsInChildren<Collider>())
+            Object.DestroyImmediate(c);
+
+        return weapon;
     }
 }

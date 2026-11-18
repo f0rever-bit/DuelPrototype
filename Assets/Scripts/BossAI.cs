@@ -20,6 +20,7 @@ public class BossAI : MonoBehaviour
     public Renderer weaponRenderer;   // колір зброї (телеграфи)
     public Renderer bossRenderer;     // колір тіла боса
     public TrailRenderer weaponTrail; // слід за замахом (juice)
+    public Animator anim;             // аніматор моделі (Mixamo), заповнюється білдером
 
     [Header("Posture (шкала зламу)")]
     [Tooltip("Скільки Posture дає одне парирування (за ТЗ ~25%)")]
@@ -30,14 +31,16 @@ public class BossAI : MonoBehaviour
     public float postureRecoverValue = 50f;
 
     [Header("Таймінги атак")]
-    [Tooltip("Скільки секунд горить телеграф перед звичайним ударом")]
-    public float telegraphTime = 0.4f;
-    [Tooltip("Швидкість самого замаху-удару")]
-    public float swingTime = 0.15f;
+    [Tooltip("Скільки секунд ПУЛЬСУЄ червоний телеграф перед замахом (удар долітає через telegraphTime + swingTime)")]
+    public float telegraphTime = 0.8f;
+    [Tooltip("Тривалість останнього ривка-удару")]
+    public float swingTime = 0.2f;
+    [Tooltip("Білий спалах безпосередньо перед ударом (Sekiro-стиль). Саме в нього потрібно тиснути ПКМ — це останні частки секунди перед влучанням")]
+    public float parryFlashTime = 0.28f;
     [Tooltip("Пауза між звичайними ударами")]
-    public float attackCooldown = 0.9f;
+    public float attackCooldown = 1.6f;
     [Tooltip("Телеграф перед блискавкою (за ТЗ 0.5–0.8 с)")]
-    public float lightningTelegraphTime = 0.7f;
+    public float lightningTelegraphTime = 1.2f;
     [Tooltip("Скільки секунд блискавка летить до землі")]
     public float beamWindup = 0.35f;
     [Tooltip("Скільки секунд бос стоїть оглушений")]
@@ -45,7 +48,7 @@ public class BossAI : MonoBehaviour
 
     [Header("Рух і дистанції")]
     [Tooltip("На якій відстані бос зупиняється перед гравцем")]
-    public float standDistance = 3.5f;
+    public float standDistance = 2.9f;
     [Tooltip("Швидкість руху боса")]
     public float moveSpeed = 3f;
 
@@ -70,9 +73,6 @@ public class BossAI : MonoBehaviour
     Color baseBossColor, baseWeaponColor;
     Vector3 baseScale;
 
-    // Кути замаху "зброї" (обертання навколо локальної осі X)
-    const float RestAngle = 0f, RaisedAngle = -70f, StrikeAngle = 50f;
-
     void Start()
     {
         baseBossColor = bossRenderer.material.color;
@@ -80,6 +80,8 @@ public class BossAI : MonoBehaviour
         baseScale = transform.localScale;
         if (strikeEase == null || strikeEase.length == 0) strikeEase = MakeEaseOut();
         if (returnEase == null || returnEase.length == 0) returnEase = AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);
+        if (anim == null) anim = GetComponentInChildren<Animator>();
+        if (anim != null) anim.CrossFade("Idle", 0.3f);
         if (ui != null) ui.SetPosture(0f);
         battleRoutine = StartCoroutine(BattleLoop());
     }
@@ -106,7 +108,7 @@ public class BossAI : MonoBehaviour
             // Три швидкі звичайні удари
             for (int i = 0; i < 3; i++)
             {
-                yield return NormalAttack();
+                yield return NormalAttack(i);
                 if (!CanContinue()) yield break;
                 yield return new WaitForSeconds(attackCooldown);
                 if (!CanContinue()) yield break;
@@ -123,13 +125,19 @@ public class BossAI : MonoBehaviour
     {
         float stepDist = 0f;
         Vector3 lastPos = transform.position;
+        bool walking = false;
         while (CanContinue())
         {
             Vector3 toPlayer = player.transform.position - transform.position;
             toPlayer.y = 0f;
-            if (toPlayer.magnitude <= standDistance) yield break;
+            if (toPlayer.magnitude <= standDistance) break;
+            if (!walking)
+            {
+                walking = true;
+                if (anim != null) anim.CrossFade("Walk", 0.25f);
+            }
             transform.position += toPlayer.normalized * moveSpeed * Time.deltaTime;
-            transform.position = new Vector3(transform.position.x, 1.5f, transform.position.z);
+            transform.position = new Vector3(transform.position.x, 0f, transform.position.z);
 
             // Пил з-під ніг, поки бос крокує до гравця
             stepDist += Vector3.Distance(lastPos, transform.position);
@@ -137,38 +145,73 @@ public class BossAI : MonoBehaviour
             if (stepDist >= 1.3f)
             {
                 stepDist = 0f;
-                fx.SmallDust(transform.position + Vector3.down * 1.45f);
+                fx.SmallDust(transform.position + Vector3.down * 0.05f);
             }
             yield return null;
         }
+        if (walking && anim != null) anim.CrossFade("Idle", 0.2f);
     }
 
-    // ------- Звичайний удар: телеграф (червоний) → замах → удар -------
-    IEnumerator NormalAttack()
+    // ------- Звичайний удар: пульсуючий телеграф → замах → удар -------
+    IEnumerator NormalAttack(int idx)
     {
         yield return Approach();
         if (!CanContinue()) yield break;
 
+        // Анімація замаху стартує разом із телеграфом
+        // (три різні удари, щоб бій не виглядав механічним)
+        string attackState = (idx % 3 == 0) ? "Slash1" : (idx % 3 == 1) ? "Slash2" : "Spin";
+        if (anim != null) anim.CrossFade(attackState, 0.1f);
+
+        // ТЕЛЕГРАФ у дві фази (як у Sekiro):
+        //  ФАЗА 1 — червоний пульс (повідомий, 4 Гц): "приготуйся"
+        //  ФАЗА 2 — БІЛИЙ СПАЛАХ (останні parryFlashTime секунд ДО влучання):
+        //           "ТИСНИ ПКМ ЗАРАЗ". Білий тримається крізь весь ривок.
+        //  Червоне кільце на підлозі розширюється рівно до моменту удару.
         weaponRenderer.material.color = attackTelegraphColor;
+        if (fx != null) fx.SpawnRing(transform.position + Vector3.down * 0.05f, attackTelegraphColor, 2.6f, telegraphTime + swingTime);
 
-        // Fake-анімація: присідання під час замаху
-        yield return TweenScale(transform.localScale, baseScale * 0.88f, telegraphTime * 0.8f, returnEase);
-        if (!CanContinue()) { ResetScale(); yield break; }
+        // Моментом удару є кінець ривка: telegraphTime + swingTime
+        float flashStart = Mathf.Max(0f, telegraphTime + swingTime - parryFlashTime);
 
-        // Удар: одночасно змах зброї (з trail) та випад вперед з розтягом
+        float t = 0f;
+        while (t < telegraphTime)
+        {
+            if (t < flashStart)
+            {
+                // ФАЗА 1: червоний повільний пульс
+                float pulse = 0.45f + 0.4f * Mathf.PingPong(t * 4f, 1f); // 0.45..0.85, ~2 Гц
+                bossRenderer.material.color = Color.Lerp(baseBossColor, attackTelegraphColor, pulse);
+                weaponRenderer.material.color = Color.Lerp(baseWeaponColor, attackTelegraphColor, 0.65f + 0.3f * Mathf.PingPong(t * 4f, 1f));
+            }
+            else
+            {
+                // ФАЗА 2: білий спалах — візуальна підказка для парирування
+                float k = Mathf.SmoothStep(0.15f, 1f, (t - flashStart) / Mathf.Max(0.01f, telegraphTime - flashStart));
+                bossRenderer.material.color = Color.Lerp(baseBossColor, Color.white, k);
+                weaponRenderer.material.color = Color.Lerp(baseWeaponColor, Color.white, k);
+            }
+            yield return null;
+            t += Time.deltaTime;
+        }
+        if (!CanContinue()) { RestoreColors(); yield break; }
+
+        // Білий тримається крізь весь ривок — після спалаху гравець не мусить гадати
+        bossRenderer.material.color = Color.white;
+        weaponRenderer.material.color = Color.white;
+
+        // Останній ривок до гравця (з trail) — удар "пришитий" до кінця ривка,
+        // тобто до моменту, коли меч у кліпі реально опускається
         if (weaponTrail != null) weaponTrail.emitting = true;
         Vector3 startPos = transform.position;
-        Vector3 lungeEnd = startPos + ForwardToPlayer() * 0.8f;
-        Coroutine rot = StartCoroutine(TweenRotX(RaisedAngle, StrikeAngle, swingTime, strikeEase));
-        yield return TweenBody(startPos, lungeEnd, transform.localScale, baseScale * 1.12f, swingTime, strikeEase);
-        yield return rot;
+        Vector3 lungeEnd = startPos + ForwardToPlayer() * 0.55f;
+        yield return TweenBody(startPos, lungeEnd, transform.localScale, transform.localScale, swingTime, strikeEase);
         if (CanContinue() && player != null) player.ReceiveMeleeHit();
         if (weaponTrail != null) weaponTrail.emitting = false;
 
-        // Повернення у вихідну позу
-        weaponRenderer.material.color = baseWeaponColor;
-        yield return TweenBody(lungeEnd, startPos, transform.localScale, baseScale, 0.3f, returnEase);
-        yield return TweenRotX(StrikeAngle, RestAngle, 0.25f, returnEase);   // повернути зброю
+        // Повернення на вихідну позицію + відновлення кольорів (і тіла, і меча!)
+        RestoreColors();
+        yield return TweenBody(lungeEnd, startPos, transform.localScale, transform.localScale, 0.3f, returnEase);
     }
 
     // ------- Блискавка: синій телеграф → промінь зверху на гравця -------
@@ -180,9 +223,9 @@ public class BossAI : MonoBehaviour
         bossRenderer.material.color = lightningColor;
         weaponRenderer.material.color = lightningColor;
 
-        // Підняття (розтяг вгору) під час телеграфу
-        yield return TweenScale(transform.localScale, baseScale * 1.15f, lightningTelegraphTime * 0.6f, returnEase);
-        yield return new WaitForSeconds(Mathf.Max(0.05f, lightningTelegraphTime * 0.4f));
+        // Анімація касту під час синього телеграфу
+        if (anim != null) anim.CrossFade("CastSpell", 0.15f);
+        yield return new WaitForSeconds(lightningTelegraphTime);
         if (!CanContinue()) { RestoreColors(); ResetScale(); yield break; }
 
         // Промінь б'є точно в поточну позицію гравця
@@ -193,8 +236,7 @@ public class BossAI : MonoBehaviour
         yield return new WaitForSeconds(beamWindup * 0.8f);
         if (!CanContinue()) { RestoreColors(); ResetScale(); if (beam != null) fx.VanishBeam(beam, 0.1f); yield break; }
 
-        // Різкий "удар вниз" в момент, коли блискавка торкається землі
-        yield return TweenScale(transform.localScale, baseScale * 0.85f, Mathf.Max(0.05f, beamWindup * 0.2f), strikeEase);
+        // Блискавка торкається землі
         fx.GroundDust(ground);
         fx.AddShake(0.6f);
         fx.SpawnRing(ground, lightningColor, 3.6f, 0.45f);   // ударна хвиля по землі
@@ -218,8 +260,8 @@ public class BossAI : MonoBehaviour
         }
 
         // Випрямлення назад
-        yield return TweenScale(transform.localScale, baseScale, 0.25f, returnEase);
         RestoreColors();
+        if (anim != null) anim.CrossFade("Idle", 0.25f);
     }
 
     void RestoreColors()
@@ -228,40 +270,12 @@ public class BossAI : MonoBehaviour
         weaponRenderer.material.color = baseWeaponColor;
     }
 
-    // Плавне обертання зброї між двома кутами
-    IEnumerator TweenRotX(float from, float to, float duration, AnimationCurve ease = null)
-    {
-        float t = 0f;
-        while (t < 1f)
-        {
-            t += Time.deltaTime / Mathf.Max(0.01f, duration);
-            float k = ApplyEase(Mathf.Min(t, 1f), ease);
-            weaponPivot.localRotation = Quaternion.Euler(Mathf.Lerp(from, to, k), 0f, 0f);
-            yield return null;
-        }
-        weaponPivot.localRotation = Quaternion.Euler(to, 0f, 0f);
-    }
-
     // Напрямок до гравця по горизонталі
     Vector3 ForwardToPlayer()
     {
         Vector3 d = player.transform.position - transform.position;
         d.y = 0f;
         return d.normalized;
-    }
-
-    // Плавна зміна масштабу тіла боса (присідання/розтяг)
-    IEnumerator TweenScale(Vector3 from, Vector3 to, float duration, AnimationCurve ease = null)
-    {
-        float t = 0f;
-        while (t < 1f)
-        {
-            t += Time.deltaTime / Mathf.Max(0.01f, duration);
-            float k = ApplyEase(Mathf.Min(t, 1f), ease);
-            transform.localScale = Vector3.Lerp(from, to, k);
-            yield return null;
-        }
-        transform.localScale = to;
     }
 
     // Одночасний рух позиції та масштабу (випад з розтягом)
@@ -317,6 +331,7 @@ public class BossAI : MonoBehaviour
         stunned = true;
         if (weaponTrail != null) weaponTrail.emitting = false;
         ResetScale();
+        if (anim != null) anim.CrossFade("Stagger", 0.15f);   // сгорблена поза оглушення
         if (battleRoutine != null) StopCoroutine(battleRoutine);
         stunRoutine = StartCoroutine(StunTimer());
         if (ui != null) ui.ShowCenter("ОГЛУШЕННЯ!\nДобий боса — ЛКМ", stunColor);
@@ -330,6 +345,7 @@ public class BossAI : MonoBehaviour
         posture = postureRecoverValue;
         if (ui != null) { ui.SetPosture(posture / postureMax()); ui.HideCenter(); }
         RestoreColors();
+        if (anim != null) anim.CrossFade("Idle", 0.25f);
         battleRoutine = StartCoroutine(BattleLoop());
     }
 
@@ -346,10 +362,10 @@ public class BossAI : MonoBehaviour
         fx.SpawnRing(transform.position + Vector3.down * 1.45f, stunColor, 4.5f, 0.6f);
         fx.DamageText("ДОБИТО!", transform.position + Vector3.up * 3.2f, stunColor, 46f);
         if (ui != null) ui.ShowCenter("ПЕРЕМОГА!\nНатисни R — заново", new Color(0.4f, 1f, 0.5f));
-        weaponPivot.localRotation = Quaternion.Euler(RestAngle, 0f, 0f);
         RestoreColors();
         bossRenderer.material.color = new Color(0.25f, 0.2f, 0.2f);
-        StartCoroutine(FallRoutine());
+        if (anim != null) anim.CrossFade("Death", 0.1f);   // анімація смерті (падає на землю)
+        else StartCoroutine(FallRoutine());
     }
 
     IEnumerator FallRoutine()

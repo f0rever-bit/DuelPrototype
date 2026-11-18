@@ -18,6 +18,7 @@ public class PlayerCombat : MonoBehaviour
     public BossAI boss;
     public FX fx;
     public PostureUI ui;
+    public Animator anim;          // аніматор моделі (Mixamo), заповнюється білдером
 
     [Header("Баланс бойової системи")]
     [Tooltip("Вікно ідеального парирування, секунд (за ТЗ — 0.18)")]
@@ -44,14 +45,19 @@ public class PlayerCombat : MonoBehaviour
     Coroutine punchRoutine;  // активна анімація стиснення/розтягу
     bool wasAirborne;        // щоб зловити момент приземлення
 
+    // Модель має корінь "в стопах", тому земля ≈ y = 0
+    bool Grounded => transform.position.y <= 0.08f;
+
     void Start()
     {
         rb = GetComponent<Rigidbody>();
-        rend = GetComponent<Renderer>();
+        rend = GetComponentInChildren<Renderer>();   // модель: меш знаходиться у дітях (SkinnedMeshRenderer)
         baseColor = rend.material.color;
         baseScale = transform.localScale;
         hp = maxHealth;
         if (ui != null) ui.SetHP(hp, maxHealth);
+        if (anim == null) anim = GetComponentInChildren<Animator>();
+        if (anim != null) anim.CrossFade("Idle", 0.25f);
     }
 
     void Update()
@@ -67,16 +73,25 @@ public class PlayerCombat : MonoBehaviour
         if (parryTimer > 0f) parryTimer -= Time.deltaTime;
 
         // Капсула стоїть на арені, коли її центр приблизно на висоті 1
-        bool grounded = transform.position.y <= 1.05f;
+        bool grounded = Grounded;
 
         // ПКМ — відкрити вікно парирування
-        if (GameInput.ParryPressed) parryTimer = parryWindow;
+        if (GameInput.ParryPressed)
+        {
+            parryTimer = parryWindow;
+            if (anim != null)
+            {
+                anim.CrossFade("Parry", 0.05f);          // поза блоку
+                StartCoroutine(BackToIdle(0.35f));        // швидке повернення в Idle
+            }
+        }
 
         // Пробіл — стрибок (тільки з землі)
         if (GameInput.JumpPressed && grounded)
         {
             rb.linearVelocity = Vector3.up * jumpForce;
             airAttackQueued = false;
+            if (anim != null) anim.CrossFade("Jump", 0.05f);   // анімація стрибка
             ScalePunch(new Vector3(0.92f, 1.14f, 0.92f), 0.2f);   // розтяг вгору
         }
 
@@ -137,10 +152,11 @@ public class PlayerCombat : MonoBehaviour
     public bool ReceiveLightningHit()
     {
         if (!alive) return false;
-        bool grounded = transform.position.y <= 1.05f;
+        bool grounded = Grounded;
         if (!grounded && airAttackQueued)
         {
             airAttackQueued = false;
+            if (anim != null) anim.CrossFade("Reverse", 0.05f);   // контратака руками
             return true;   // блискавка летить назад у боса
         }
         // Стояв на землі або не встиг натиснути ЛКМ — електрична шкода
@@ -159,6 +175,11 @@ public class PlayerCombat : MonoBehaviour
         fx.DamageText("-" + amount, transform.position + Vector3.up * 1.5f,
                       electric ? new Color(0.35f, 0.8f, 1f) : new Color(1f, 0.35f, 0.3f), 36f);
         fx.PunchFOV(1.6f);
+        if (anim != null)
+        {
+            anim.CrossFade("Flinch", 0.05f);          // здригнення від удару
+            StartCoroutine(BackToIdle(0.55f));
+        }
         if (hp <= 0) Die();
     }
 
@@ -167,8 +188,13 @@ public class PlayerCombat : MonoBehaviour
         alive = false;
         if (boss != null) boss.OnPlayerDefeated();
         if (ui != null) ui.ShowCenter("ПОРАЗКА\nНатисни R — заново", new Color(1f, 0.3f, 0.25f));
-        float yaw = transform.rotation.eulerAngles.y;
-        StartCoroutine(FallRoutine(Quaternion.Euler(0f, yaw, -85f)));
+        if (anim != null) anim.CrossFade("Death", 0.1f);   // анімація смерті (падає на землю)
+        else
+        {
+            // Запасний варіант без аніматора — повільне падіння капсули
+            float yaw = transform.rotation.eulerAngles.y;
+            StartCoroutine(FallRoutine(Quaternion.Euler(0f, yaw, -85f)));
+        }
     }
 
     // Підсвітка капсули: біла під час вікна парирування, червона після влучання
@@ -220,5 +246,12 @@ public class PlayerCombat : MonoBehaviour
             transform.rotation = Quaternion.Slerp(start, target, t);
             yield return null;
         }
+    }
+
+    // Після короткої дії (парирування/флінч) повернутись в Idle
+    IEnumerator BackToIdle(float delay)
+    {
+        yield return new WaitForSeconds(delay);
+        if (alive && anim != null && Grounded) anim.CrossFade("Idle", 0.2f);
     }
 }
