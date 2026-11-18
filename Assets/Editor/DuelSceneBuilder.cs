@@ -122,7 +122,7 @@ public static class DuelSceneBuilder
 
     static void SetupCameraAndLight()
     {
-        Camera cam = Object.FindFirstObjectByType<Camera>();
+        Camera cam = Object.FindAnyObjectByType<Camera>();
         if (cam == null)
         {
             GameObject go = new GameObject("Main Camera");
@@ -136,7 +136,7 @@ public static class DuelSceneBuilder
         if (cam.gameObject.GetComponent<CameraShake>() == null)
             cam.gameObject.AddComponent<CameraShake>();
 
-        Light light = Object.FindFirstObjectByType<Light>();
+        Light light = Object.FindAnyObjectByType<Light>();
         if (light == null)
         {
             GameObject go = new GameObject("Directional Light");
@@ -211,7 +211,7 @@ public static class DuelSceneBuilder
 
     static void EnsureEventSystem()
     {
-        if (Object.FindFirstObjectByType<EventSystem>() != null) return;
+        if (Object.FindAnyObjectByType<EventSystem>() != null) return;
         GameObject es = new GameObject("EventSystem_Duel");
         es.AddComponent<EventSystem>();
 #if ENABLE_INPUT_SYSTEM
@@ -333,7 +333,7 @@ public static class DuelSceneBuilder
     // Додати bloom у профіль Global Volume (світіння яскравих кольорів)
     static void AddBloomToGlobalVolume()
     {
-        var volume = Object.FindFirstObjectByType<Volume>();
+        var volume = Object.FindAnyObjectByType<Volume>();
         if (volume == null || volume.sharedProfile == null) return;
         var profile = volume.sharedProfile;
         if (!profile.Has<Bloom>())
