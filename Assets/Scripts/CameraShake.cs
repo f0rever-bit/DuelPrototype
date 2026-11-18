@@ -12,6 +12,9 @@ public class CameraShake : MonoBehaviour
     Vector3 basePos;
     Quaternion baseRot;
     float trauma;   // 0..1
+    Transform player, boss;
+    float groundHeight;
+    static readonly Vector3 ViewOffset = new Vector3(0f, 0.28f, -1f).normalized;
 
     void Awake()
     {
@@ -20,6 +23,28 @@ public class CameraShake : MonoBehaviour
         baseRot = transform.rotation;
         camComponent = GetComponent<Camera>();
         if (camComponent != null) baseFov = camComponent.fieldOfView;
+    }
+
+    void Start()
+    {
+        var fighter = FindAnyObjectByType<PlayerCombat>();
+        if (fighter == null || fighter.boss == null || camComponent == null) return;
+        player = fighter.transform;
+        boss = fighter.boss.transform;
+        groundHeight = player.position.y;
+        UpdateFraming(1f);
+        transform.SetPositionAndRotation(basePos, baseRot);
+    }
+
+    void UpdateFraming(float blend)
+    {
+        Vector3 focus = (player.position + boss.position) * 0.5f;
+        focus.y = groundHeight + 1.35f + Mathf.Clamp(player.position.y - groundHeight, 0f, 2f) * 0.24f;
+        float halfSpan = Mathf.Abs(boss.position.x - player.position.x) * 0.5f;
+        float horizontalSlope = Mathf.Tan(baseFov * 0.5f * Mathf.Deg2Rad) * camComponent.aspect;
+        float distance = Mathf.Max(5.3f, (halfSpan + 2.05f) / Mathf.Max(0.4f, horizontalSlope * 0.83f));
+        basePos = Vector3.Lerp(basePos, focus + ViewOffset * distance, blend);
+        baseRot = Quaternion.LookRotation(-ViewOffset);
     }
 
     void OnDestroy()
@@ -63,7 +88,14 @@ public class CameraShake : MonoBehaviour
 
     void LateUpdate()
     {
-        if (trauma <= 0f) return;
+        if (player != null && boss != null)
+            UpdateFraming(1f - Mathf.Exp(-Time.unscaledDeltaTime * 7f));
+
+        if (trauma <= 0f)
+        {
+            transform.SetPositionAndRotation(basePos, baseRot);
+            return;
+        }
 
         // Затухання трясіння (в реальному часі, щоб жило під час hit-stop)
         trauma = Mathf.Max(0f, trauma - Time.unscaledDeltaTime * 1.5f);
@@ -73,8 +105,8 @@ public class CameraShake : MonoBehaviour
         float y = (Mathf.PerlinNoise(0.5f, Time.unscaledTime * 25f) - 0.5f) * 2f;
         float roll = (Mathf.PerlinNoise(Time.unscaledTime * 22f, 3.7f) - 0.5f) * 2f;
 
-        transform.position = basePos + new Vector3(x, y, 0f) * (s * 0.45f);
-        transform.rotation = baseRot * Quaternion.Euler(0f, 0f, roll * s * 5f);
+        transform.position = basePos + baseRot * new Vector3(x, y, 0f) * (s * 0.23f);
+        transform.rotation = baseRot * Quaternion.Euler(0f, 0f, roll * s * 3f);
 
         if (trauma <= 0f)
         {

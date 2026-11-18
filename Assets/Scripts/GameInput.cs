@@ -9,12 +9,15 @@ public static class GameInput
 {
     // Права кнопка миші — парирування (блок)
     public static bool ParryPressed   => RightPressed();
-    // Ліва кнопка миші — атака / добивання / повітряна контратака
+    // ЛКМ: натискання — добивання, утримання й відпускання — відбій блискавки.
     public static bool AttackPressed  => LeftPressed();
+    public static bool AttackHeld     => LeftHeld();
+    public static bool AttackReleased => LeftReleased();
     // Пробіл — стрибок
     public static bool JumpPressed    => SpacePressed();
     // Клавіша R — швидкий рестарт сцени
     public static bool RestartPressed => RPressed();
+    public static bool SwitchModePressed => TabPressed();
 
     static bool SpacePressed()
     {
@@ -36,6 +39,26 @@ public static class GameInput
 #endif
     }
 
+    static bool LeftHeld()
+    {
+#if ENABLE_INPUT_SYSTEM
+        var mouse = UnityEngine.InputSystem.Mouse.current;
+        return mouse != null && mouse.leftButton.isPressed;
+#else
+        return Input.GetMouseButton(0);
+#endif
+    }
+
+    static bool LeftReleased()
+    {
+#if ENABLE_INPUT_SYSTEM
+        var mouse = UnityEngine.InputSystem.Mouse.current;
+        return mouse != null && mouse.leftButton.wasReleasedThisFrame;
+#else
+        return Input.GetMouseButtonUp(0);
+#endif
+    }
+
     static bool RightPressed()
     {
 #if ENABLE_INPUT_SYSTEM
@@ -43,6 +66,16 @@ public static class GameInput
         return m != null && m.rightButton.wasPressedThisFrame;
 #else
         return Input.GetMouseButtonDown(1);
+#endif
+    }
+
+    static bool TabPressed()
+    {
+#if ENABLE_INPUT_SYSTEM
+        var keyboard = UnityEngine.InputSystem.Keyboard.current;
+        return keyboard != null && keyboard.tabKey.wasPressedThisFrame;
+#else
+        return Input.GetKeyDown(KeyCode.Tab);
 #endif
     }
 

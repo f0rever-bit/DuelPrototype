@@ -17,9 +17,15 @@ public class FX : MonoBehaviour
     public float volume = 0.8f;
 
     AudioSource clankSource;
+    AudioClip bladeClashClip;
     AudioSource thudSource;
     AudioSource zapSource;
+    AudioSource swingSource;
+    public static readonly Color LightningBlue = new Color(0.35f, 0.8f, 1f);
+
     bool hitStopping;
+    float savedTimeScale;
+    Material beamMaterial, particleMaterial, ringMaterial;
 
     void Start()
     {
@@ -28,10 +34,13 @@ public class FX : MonoBehaviour
         clankSource = gameObject.AddComponent<AudioSource>();
         thudSource = gameObject.AddComponent<AudioSource>();
         zapSource = gameObject.AddComponent<AudioSource>();
+        swingSource = gameObject.AddComponent<AudioSource>();
         clankSource.clip = MakeClank();
+        bladeClashClip = MakeBladeClash();
         thudSource.clip = MakeThud();
         zapSource.clip = MakeZap();
-        foreach (var src in new[] { clankSource, thudSource, zapSource })
+        swingSource.clip = MakeSwordSwing();
+        foreach (var src in new[] { clankSource, thudSource, zapSource, swingSource })
         {
             src.playOnAwake = false;
             src.spatialBlend = 0f;   // 2D-звук — чітко і просто
@@ -43,6 +52,11 @@ public class FX : MonoBehaviour
     public void Thud()       { if (thudSource != null) thudSource.Play(); }
     public void Zap()        { if (zapSource != null) zapSource.Play(); }
 
+    public void SwordSwing()
+    {
+        if (swingSource != null) swingSource.Play();
+    }
+
     // ---------- Hit-stop: коротке замилення часу ----------
     public void HitStop(float duration = 0.09f, float scale = 0.05f)
     {
@@ -53,7 +67,7 @@ public class FX : MonoBehaviour
     IEnumerator HitStopRoutine(float duration, float scale)
     {
         hitStopping = true;
-        float previous = Time.timeScale;
+        savedTimeScale = Time.timeScale;
         Time.timeScale = scale;
         float elapsed = 0f;
         while (elapsed < duration)
@@ -61,8 +75,21 @@ public class FX : MonoBehaviour
             elapsed += Time.unscaledDeltaTime;
             yield return null;
         }
-        Time.timeScale = previous;
+        Time.timeScale = savedTimeScale;
         hitStopping = false;
+    }
+
+    void OnDestroy()
+    {
+        if (hitStopping) Time.timeScale = savedTimeScale;
+        Destroy(beamMaterial);
+        Destroy(particleMaterial);
+        Destroy(ringMaterial);
+        if (clankSource != null) Destroy(clankSource.clip);
+        if (bladeClashClip != null) Destroy(bladeClashClip);
+        if (thudSource != null) Destroy(thudSource.clip);
+        if (zapSource != null) Destroy(zapSource.clip);
+        if (swingSource != null) Destroy(swingSource.clip);
     }
 
     // ---------- Тряска камери ----------
@@ -84,35 +111,46 @@ public class FX : MonoBehaviour
     }
 
     // ---------- Ударна хвиля-кільце на землі (слем блискавки, добивання) ----------
-    public void SpawnRing(Vector3 pos, Color c, float maxDiameter, float duration)
+    public void SpawnRing(Vector3 pos, Color color, float maxDiameter, float duration)
     {
-        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        Destroy(go.GetComponent<Collider>());
-        go.name = "ShockRing";
-        var r = go.GetComponent<Renderer>();
-        var m = new Material(VertexColorShader());
-        SetColor(m, c);
-        r.material = m;
-        go.transform.position = pos + new Vector3(0f, 0.06f, 0f);   // трохи над підлогою
-        go.transform.localScale = new Vector3(maxDiameter * 0.25f, 0.05f, maxDiameter * 0.25f);
-        StartCoroutine(RingRoutine(go, m, c, maxDiameter, duration));
+        var ring = new GameObject("ShockRing").AddComponent<LineRenderer>();
+        ring.transform.position = new Vector3(pos.x, 0.035f, pos.z);
+        ring.transform.SetParent(transform, true);
+        ring.useWorldSpace = false;
+        ring.loop = true;
+        ring.alignment = LineAlignment.TransformZ;
+        ring.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+        ring.widthMultiplier = 0.055f;
+        if (ringMaterial == null) ringMaterial = new Material(Shader.Find("Sprites/Default"));
+        ring.sharedMaterial = ringMaterial;
+
+        var unitCircle = new Vector3[48];
+        for (int i = 0; i < unitCircle.Length; i++)
+        {
+            float angle = i * 2f * Mathf.PI / unitCircle.Length;
+            unitCircle[i] = new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f);
+        }
+
+        ring.positionCount = unitCircle.Length;
+        StartCoroutine(RingRoutine(ring, unitCircle, color, maxDiameter, duration));
     }
 
-    IEnumerator RingRoutine(GameObject go, Material m, Color c, float maxDiameter, float duration)
+    IEnumerator RingRoutine(LineRenderer ring, Vector3[] circle, Color color, float diameter, float duration)
     {
-        float t = 0f;
-        while (t < 1f && go != null)
+        float start = Time.time;
+        var points = new Vector3[circle.Length];
+        while (ring != null)
         {
-            t += Time.deltaTime / Mathf.Max(0.01f, duration);
-            float k = Mathf.Min(t, 1f);
-            float e = 1f - (1f - k) * (1f - k);                     // ease-out: швидко розлітається
-            float d = Mathf.Lerp(maxDiameter * 0.25f, maxDiameter, e);
-            go.transform.localScale = new Vector3(d, 0.05f, d);
-            Color cc = c; cc.a = 1f - k;                            // і зникає
-            SetColor(m, cc);
+            float t = Mathf.Clamp01((Time.time - start) / duration);
+            float radius = diameter * 0.5f * Mathf.Lerp(0.2f, 1f, 1f - (1f - t) * (1f - t));
+            for (int i = 0; i < points.Length; i++) points[i] = circle[i] * radius;
+            ring.SetPositions(points);
+            color.a = 1f - t;
+            ring.startColor = ring.endColor = color;
+            if (t >= 1f) break;
             yield return null;
         }
-        if (go != null) Destroy(go);
+        if (ring != null) Destroy(ring.gameObject);
     }
 
     // ---------- Іскри при парируванні ----------
@@ -120,6 +158,14 @@ public class FX : MonoBehaviour
     {
         Burst(pos, new Color(1f, 0.85f, 0.35f), new Color(1f, 0.4f, 0.05f), 26, 5.5f, 0.09f, 0.35f, 0.5f);
         FlashLight(pos, new Color(1f, 0.8f, 0.3f), 7f, 7f, 0.25f);
+    }
+
+    public void BladeClash(Vector3 contact, Vector3 direction)
+    {
+        if (clankSource != null && bladeClashClip != null) clankSource.PlayOneShot(bladeClashClip);
+        Burst(contact, new Color(1f, 0.97f, 0.80f), new Color(1f, 0.48f, 0.08f),
+              34, 7.8f, 0.085f, 0.30f, 0.75f, direction);
+        FlashLight(contact, new Color(1f, 0.88f, 0.55f), 5f, 8f, 0.16f);
     }
 
     // Електричний спалах (електрошок гравцю / влучання у боса)
@@ -137,10 +183,11 @@ public class FX : MonoBehaviour
     }
 
     // ---------- Універсальний вибух частинок ----------
-    void Burst(Vector3 pos, Color c1, Color c2, int count, float speed, float size, float life, float gravity)
+    void Burst(Vector3 pos, Color c1, Color c2, int count, float speed, float size, float life, float gravity, Vector3 direction = default)
     {
         GameObject go = new GameObject("Burst");
         go.transform.position = pos;
+        go.transform.SetParent(transform, true);
         var ps = go.AddComponent<ParticleSystem>();
         ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
 
@@ -162,8 +209,14 @@ public class FX : MonoBehaviour
 
         var shape = ps.shape;
         shape.enabled = true;
-        shape.shapeType = ParticleSystemShapeType.Sphere;
-        shape.radius = 0.12f;
+        bool directional = direction.sqrMagnitude > 0.001f;
+        shape.shapeType = directional ? ParticleSystemShapeType.Cone : ParticleSystemShapeType.Sphere;
+        shape.radius = directional ? 0.045f : 0.12f;
+        if (directional)
+        {
+            shape.angle = 34f;
+            go.transform.rotation = Quaternion.LookRotation(direction);
+        }
 
         var col = ps.colorOverLifetime;
         col.enabled = true;
@@ -174,9 +227,9 @@ public class FX : MonoBehaviour
         col.color = new ParticleSystem.MinMaxGradient(fade);
 
         var renderer = ps.GetComponent<ParticleSystemRenderer>();
-        var m = new Material(VertexColorShader());
-        SetColor(m, Color.white);
-        renderer.material = m;
+        if (particleMaterial == null)
+            particleMaterial = new Material(Shader.Find("Sprites/Default"));
+        renderer.sharedMaterial = particleMaterial;
 
         Destroy(go, life + 0.8f);
         ps.Play();
@@ -187,6 +240,7 @@ public class FX : MonoBehaviour
     {
         GameObject go = new GameObject("FlashLight");
         go.transform.position = pos;
+        go.transform.SetParent(transform, true);
         Light l = go.AddComponent<Light>();
         l.type = LightType.Point;
         l.color = c;
@@ -211,72 +265,140 @@ public class FX : MonoBehaviour
 
     // ---------- Блискавка ----------
     // Промінь з'являється зверху над позицією гравця і б'є вниз.
-    public GameObject SpawnBeam(Vector3 groundPos, float descendTime)
+    public GameObject SpawnBeam(Vector3 ground)
     {
         GameObject beam = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        Destroy(beam.GetComponent<Collider>());
+        var collider = beam.GetComponent<Collider>();
+        collider.enabled = false;
+        Destroy(collider);
         beam.name = "LightningBeam";
-        beam.transform.localScale = new Vector3(0.35f, 7f, 0.35f);
-        beam.transform.position = groundPos + new Vector3(0f, 10f, 0f);  // низ променя на висоті ~3
-        MakeBright(beam, new Color(0.6f, 0.95f, 1.3f));
-        AddLight(beam, Color.cyan, 12f, 5f);
-        StartCoroutine(StrikeDown(beam, groundPos, descendTime));
+        beam.transform.SetParent(transform, true);
+        beam.transform.localScale = new Vector3(0.22f, 5f, 0.22f);
+        PlaceBeam(beam, ground + Vector3.up * 3.5f);
+        if (beamMaterial == null)
+        {
+            beamMaterial = new Material(PickShader());
+            SetColor(beamMaterial, new Color(0.6f, 0.95f, 1.5f));
+        }
+        beam.GetComponent<Renderer>().sharedMaterial = beamMaterial;
+        AddLight(beam, Color.cyan, 11f, 5f);
         return beam;
     }
 
-    IEnumerator StrikeDown(GameObject beam, Vector3 groundPos, float dur)
+    public void PlaceBeam(GameObject beam, Vector3 tip)
     {
-        Vector3 from = beam.transform.position;
-        Vector3 to = groundPos + new Vector3(0f, 7f, 0f);   // центр так, щоб низ торкнувся землі
-        float t = 0f;
-        while (t < 1f && beam != null)
+        if (beam != null) beam.transform.position = tip + Vector3.up * beam.transform.localScale.y;
+    }
+
+    public GameObject SpawnBladeCharge(Transform blade)
+    {
+        if (blade == null) return null;
+        var charge = new GameObject("BladeCharge");
+        charge.transform.SetParent(blade, false);
+        var glow = MakeArc(charge.transform, "ChargeGlow", new Color(0.12f, 0.72f, 1f, 0.75f), 0.105f, false);
+        var core = MakeArc(charge.transform, "ChargeCore", new Color(0.82f, 0.98f, 1f), 0.045f, false);
+        var light = charge.AddComponent<Light>();
+        light.type = LightType.Point;
+        light.color = LightningBlue;
+        light.range = 2.2f;
+        StartCoroutine(ChargeRoutine(charge.transform, glow, core, light));
+        return charge;
+    }
+
+    IEnumerator ChargeRoutine(Transform charge, LineRenderer glow, LineRenderer core, Light light)
+    {
+        var points = new Vector3[15];
+        Vector3 scale = charge.lossyScale;
+        while (charge != null)
         {
-            t += Time.deltaTime / Mathf.Max(0.01f, dur);
-            beam.transform.position = Vector3.Lerp(from, to, t);
+            float time = Time.time;
+            for (int i = 0; i < points.Length; i++)
+            {
+                float along = i / (points.Length - 1f);
+                float phase = along * Mathf.PI * 5f - time * 27f;
+                float spread = 0.10f + 0.035f * Mathf.Sin(phase * 3f);
+                points[i] = new Vector3(Mathf.Cos(phase) * spread / scale.x,
+                    Mathf.Sin(phase) * spread / scale.y, Mathf.Lerp(-0.53f, 0.55f, along));
+            }
+            glow.SetPositions(points);
+            core.SetPositions(points);
+            light.intensity = 2.7f + 1.1f * Mathf.Sin(time * 36f);
             yield return null;
         }
     }
 
-    // Блискавка летить назад у боса
-    public void ReverseBeam(GameObject beam, Vector3 bossPos)
+    public void LaunchLightning(Vector3 origin, Vector3 heading, Vector3 target, System.Action onImpact)
     {
-        if (beam == null) return;
-        StartCoroutine(ReverseRoutine(beam, bossPos));
+        ElectricBurst(origin);
+        var bolt = new GameObject("ReturnedLightning");
+        bolt.transform.SetParent(transform, false);
+        var glow = MakeArc(bolt.transform, "BoltGlow", new Color(0.12f, 0.72f, 1f, 0.72f), 0.22f, true);
+        var core = MakeArc(bolt.transform, "BoltCore", new Color(0.89f, 0.99f, 1f), 0.075f, true);
+        StartCoroutine(FlightRoutine(origin, heading, target, glow, core, onImpact));
     }
 
-    IEnumerator ReverseRoutine(GameObject beam, Vector3 bossPos)
+    IEnumerator FlightRoutine(Vector3 origin, Vector3 heading, Vector3 target, LineRenderer glow,
+                              LineRenderer core, System.Action onImpact)
     {
-        Vector3 from = beam.transform.position;
-        Vector3 startScale = beam.transform.localScale;
-        float t = 0f;
-        while (t < 1f && beam != null)
+        Vector3 direction = (target - origin).normalized;
+        Vector3 side = Vector3.Cross(direction, Vector3.up).normalized;
+        Vector3 control = origin + heading * 1.05f + Vector3.up * 0.36f;
+        float start = Time.time;
+        const float travelTime = 0.20f;
+        var points = new Vector3[11];
+        while (core != null)
         {
-            t += Time.deltaTime / 0.22f;
-            beam.transform.position = Vector3.Lerp(from, bossPos, t);
-            beam.transform.localScale = Vector3.Lerp(startScale, new Vector3(0.15f, 2.5f, 0.15f), t);
+            float elapsed = Time.time - start;
+            float lead = Mathf.Clamp01(elapsed / travelTime);
+            float tail = Mathf.Clamp01((elapsed - 0.075f) / travelTime);
+            for (int i = 0; i < points.Length; i++)
+            {
+                float along = i / (points.Length - 1f);
+                float t = Mathf.Lerp(tail, lead, along);
+                Vector3 arc = Vector3.Lerp(Vector3.Lerp(origin, control, t), Vector3.Lerp(control, target, t), t);
+                float jitter = Mathf.Sin(along * Mathf.PI) * Mathf.Clamp01((lead - tail) * 9f);
+                points[i] = arc + jitter * (side * Mathf.Sin(i * 9.13f + elapsed * 70f) * 0.13f
+                               + Vector3.up * Mathf.Cos(i * 4.83f - elapsed * 63f) * 0.10f);
+            }
+            glow.SetPositions(points);
+            core.SetPositions(points);
+            if (lead >= 1f) break;
             yield return null;
         }
-        ElectricBurst(bossPos);
-        if (beam != null) Destroy(beam);
+        if (core == null) yield break;
+        ElectricBurst(target);
+        onImpact?.Invoke();
+        Destroy(core.transform.parent.gameObject);
     }
 
-    // Промінь просто зникає (гравця вдарило струмом)
-    public void VanishBeam(GameObject beam, float delay)
+    LineRenderer MakeArc(Transform parent, string name, Color color, float width, bool worldSpace)
     {
-        if (beam == null) return;
-        StartCoroutine(VanishRoutine(beam, delay));
+        var line = new GameObject(name).AddComponent<LineRenderer>();
+        line.transform.SetParent(parent, false);
+        if (ringMaterial == null) ringMaterial = new Material(Shader.Find("Sprites/Default"));
+        line.sharedMaterial = ringMaterial;
+        line.useWorldSpace = worldSpace;
+        line.widthMultiplier = width;
+        line.startColor = line.endColor = color;
+        line.positionCount = worldSpace ? 11 : 15;
+        return line;
     }
 
-    IEnumerator VanishRoutine(GameObject beam, float delay)
+    public void VanishBeam(GameObject beam, float duration)
     {
-        yield return new WaitForSeconds(delay * 0.5f);
-        if (beam != null) ElectricBurst(beam.transform.position - Vector3.up * 6f);
-        float t = 0f;
-        Vector3 startScale = beam.transform.localScale;
-        while (t < 1f && beam != null)
+        if (beam != null) StartCoroutine(VanishRoutine(beam, duration));
+    }
+
+    IEnumerator VanishRoutine(GameObject beam, float duration)
+    {
+        Vector3 scale = beam.transform.localScale;
+        ElectricBurst(beam.transform.position - Vector3.up * scale.y);
+        float start = Time.time;
+        while (beam != null)
         {
-            t += Time.deltaTime / Mathf.Max(0.05f, delay * 0.5f);
-            beam.transform.localScale = Vector3.Lerp(startScale, new Vector3(0.05f, startScale.y, 0.05f), t);
+            float t = Mathf.Clamp01((Time.time - start) / duration);
+            beam.transform.localScale = Vector3.Lerp(scale, new Vector3(0.01f, scale.y, 0.01f), t);
+            if (t >= 1f) break;
             yield return null;
         }
         if (beam != null) Destroy(beam);
@@ -356,6 +478,28 @@ public class FX : MonoBehaviour
               + 0.7f * noise) * env;
     });
 
+    AudioClip MakeSwordSwing()
+    {
+        const float duration = 0.20f;
+        float air = 0f;
+        return MakeClip("sword swing", duration, t =>
+        {
+            air = Mathf.Lerp(air, Random.value * 2f - 1f, 0.24f);
+            float envelope = Mathf.Sin(Mathf.PI * t / duration);
+            float edge = Mathf.Sin(2f * Mathf.PI * (680f * t - 950f * t * t));
+            return envelope * envelope * (air * 0.72f + edge * 0.14f);
+        });
+    }
+
+    AudioClip MakeBladeClash() => MakeClip("blade clash", 0.29f, t =>
+    {
+        float attack = (Random.value * 2f - 1f) * Mathf.Exp(-t * 145f);
+        float steel = 0.47f * Mathf.Sin(t * 2f * Mathf.PI * 1530f)
+                    + 0.30f * Mathf.Sin(t * 2f * Mathf.PI * 2490f)
+                    + 0.19f * Mathf.Sin(t * 2f * Mathf.PI * 3770f);
+        return attack * 0.48f + steel * Mathf.Exp(-t * 24f);
+    });
+
     AudioClip MakeThud() => MakeClip("thud", 0.3f, t =>
     {
         float env = Mathf.Exp(-t * 14f);
@@ -380,14 +524,6 @@ public class FX : MonoBehaviour
         l.range = range;
         l.intensity = intensity;
         l.shadows = LightShadows.None;
-    }
-
-    void MakeBright(GameObject go, Color c)
-    {
-        var r = go.GetComponent<Renderer>();
-        var m = new Material(PickShader());
-        SetColor(m, c);
-        r.material = m;
     }
 
     static Shader PickShader()

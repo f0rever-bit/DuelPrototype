@@ -57,7 +57,8 @@ public static class DuelSceneBuilder
         // ---------- Гравець (модель Y Bot, дивиться на боса) ----------
         GameObject playerGO = SpawnCharacter("Y Bot.fbx", "Player", new Vector3(-5f, 0f, 0f), 90f, Vector3.one, new Color(0.75f, 0.85f, 1f));
         Rigidbody rb = playerGO.AddComponent<Rigidbody>();
-        rb.constraints = RigidbodyConstraints.FreezeRotation;
+        rb.constraints = RigidbodyConstraints.FreezeRotation | RigidbodyConstraints.FreezePositionX | RigidbodyConstraints.FreezePositionZ;
+        rb.interpolation = RigidbodyInterpolation.Interpolate;
         CapsuleCollider pc = playerGO.AddComponent<CapsuleCollider>();
         pc.center = new Vector3(0f, 0.9f, 0f); pc.radius = 0.35f; pc.height = 1.8f;
         PlayerCombat player = playerGO.AddComponent<PlayerCombat>();
@@ -70,7 +71,8 @@ public static class DuelSceneBuilder
         // ---------- Бос (модель Y Bot ×1.5, дивиться на гравця) ----------
         GameObject bossGO = SpawnCharacter("Y Bot.fbx", "Boss", new Vector3(5f, 0f, 0f), -90f, Vector3.one * 1.5f, new Color(0.55f, 0.18f, 0.15f));
         Rigidbody brb = bossGO.AddComponent<Rigidbody>();
-        brb.constraints = RigidbodyConstraints.FreezeRotation;
+        brb.isKinematic = true;
+        brb.useGravity = false;
         CapsuleCollider bc = bossGO.AddComponent<CapsuleCollider>();
         bc.center = new Vector3(0f, 0.9f, 0f); bc.radius = 0.35f; bc.height = 1.8f;
         Animator bAnim = SetupAnimator(bossGO, bossCtrl);
@@ -78,7 +80,6 @@ public static class DuelSceneBuilder
         // Катана боса в праву руку (телеграфи фарбують лезо)
         Transform bHand = FindDeep(bossGO.transform, "mixamorig:RightHand");
         GameObject weapon = MakeKatana(bHand != null ? bHand : bossGO.transform, 1f, new Color(0.75f, 0.75f, 0.8f));
-        Transform weaponPivot = weapon.transform.parent;
 
         BossAI boss = bossGO.AddComponent<BossAI>();
 
@@ -97,7 +98,6 @@ public static class DuelSceneBuilder
         boss.ui = ui;
         boss.fx = fx;
         boss.anim = bAnim;
-        boss.weaponPivot = weaponPivot;
         boss.weaponRenderer = weapon.GetComponent<Renderer>();
         boss.bossRenderer = bossGO.GetComponentInChildren<SkinnedMeshRenderer>();
         boss.weaponTrail = SetupWeaponTrail(weapon);
@@ -213,7 +213,7 @@ public static class DuelSceneBuilder
 
         // Підказка з керуванням (знизу по центру)
         Text hint = NewText(canvasGO.transform, "HintText",
-            "ПКМ — парирування (вікно 0.18 с)  |  ПРОБІЛ — стрибок  |  ЛКМ у повітрі — відбити блискавку  |  R — рестарт",
+            "ПКМ — парирування  |  ПРОБІЛ — стрибок  |  Затисни й відпусти ЛКМ — відбій  |  R — рестарт",
             21, new Color(0.85f, 0.85f, 0.90f));
         Anchor(hint.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 14f), new Vector2(1600f, 44f));
 
@@ -414,6 +414,7 @@ public static class DuelSceneBuilder
         new AnimState("Parry",   "great sword blocking (2).fbx",       1.6f),
         new AnimState("Flinch",  "great sword impact (2).fbx",         1.2f),
         new AnimState("Reverse", "Standing 2H Magic Attack 01.fbx",    1.1f),
+        new AnimState("Execute", "great sword slash.fbx",              1.4f),
         new AnimState("Death",   "two handed sword death (2).fbx",     1f),
     };
 
@@ -430,7 +431,8 @@ public static class DuelSceneBuilder
         foreach (var s in states)
         {
             string clipPath = "Assets/Models/Mixamo/" + s.file;
-            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clipPath);
+            var clip = System.Array.Find(AssetDatabase.LoadAllAssetsAtPath(clipPath),
+                asset => asset is AnimationClip animation && !animation.name.StartsWith("__preview__")) as AnimationClip;
             if (clip == null)
             {
                 Debug.LogWarning("[Builder] Не знайдено кліп: " + clipPath);

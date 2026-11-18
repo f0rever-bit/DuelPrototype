@@ -2072,7 +2072,6 @@ MonoBehaviour:
   player: {fileID: 725839759}
   ui: {fileID: 61633950}
   fx: {fileID: 696074195}
-  weaponPivot: {fileID: 1752730956}
   weaponRenderer: {fileID: 2024303902}
   bossRenderer: {fileID: 2011943936}
   weaponTrail: {fileID: 2024303899}
@@ -2080,14 +2079,13 @@ MonoBehaviour:
   parryPostureGain: 25
   lightningPostureGain: 45
   postureRecoverValue: 50
-  telegraphTime: 0.8
+  telegraphTime: 0.64
   swingTime: 0.2
-  parryFlashTime: 0.28
-  attackCooldown: 1.6
-  lightningTelegraphTime: 1.2
-  beamWindup: 0.35
+  attackCooldown: 0.65
+  lightningTelegraphTime: 0.75
+  beamWindup: 0.2
   stunDuration: 5
-  standDistance: 2.9
+  standDistance: 2.75
   moveSpeed: 3
   attackTelegraphColor: {r: 1, g: 0.2, b: 0.15, a: 1}
   lightningColor: {r: 0.35, g: 0.8, b: 1, a: 1}
@@ -2104,9 +2102,6 @@ MonoBehaviour:
     m_PreInfinity: 2
     m_PostInfinity: 2
     m_RotationOrder: 4
-  stunned: 0
-  dead: 0
-  playerAlive: 1
 --- !u!136 &614853920
 CapsuleCollider:
   m_ObjectHideFlags: 0
@@ -2537,7 +2532,6 @@ MonoBehaviour:
   lightningDamage: 40
   maxHealth: 100
   jumpForce: 6.2
-  alive: 1
 --- !u!95 &725839760
 Animator:
   serializedVersion: 7

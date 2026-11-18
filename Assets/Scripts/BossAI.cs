@@ -1,389 +1,626 @@
-// ============================================================
-// BossAI.cs — штучний інтелект боса:
-//   • Цикл: 3 швидкі удари → важка грозова атака (блискавка)
-//   • Перед кожним ударом — телеграф (підсвітка, щоб зчитати ритм)
-//   • Posture (шкала зламу): парирування +25%, відбита блискавка +45%
-//   • 100% Posture → оглушення (Stagger) → гравець добиває ЛКМ
-//   • Якщо не добити за stunDuration секунд — бос відновлюється
-// Усі таймінги налаштовуються в інспекторі.
-// ============================================================
 using System.Collections;
 using UnityEngine;
 
+[RequireComponent(typeof(Rigidbody))]
 public class BossAI : MonoBehaviour
 {
-    [Header("Посилання (заповнюються автоматично)")]
+    [Header("Посилання")]
     public PlayerCombat player;
     public PostureUI ui;
     public FX fx;
-    public Transform weaponPivot;     // вісь "зброї" (куба)
-    public Renderer weaponRenderer;   // колір зброї (телеграфи)
-    public Renderer bossRenderer;     // колір тіла боса
-    public TrailRenderer weaponTrail; // слід за замахом (juice)
-    public Animator anim;             // аніматор моделі (Mixamo), заповнюється білдером
+    public Renderer weaponRenderer;
+    public Renderer bossRenderer;
+    public TrailRenderer weaponTrail;
+    public Animator anim;
 
-    [Header("Posture (шкала зламу)")]
-    [Tooltip("Скільки Posture дає одне парирування (за ТЗ ~25%)")]
-    public float parryPostureGain = 25f;
-    [Tooltip("Скільки Posture дає відбита блискавка (за ТЗ 40–50%)")]
-    public float lightningPostureGain = 45f;
-    [Tooltip("Posture, що залишається, якщо не встиг добити")]
-    public float postureRecoverValue = 50f;
+    [Header("Posture")]
+    [Min(0f)] public float parryPostureGain = 25f;
+    [Min(0f)] public float lightningPostureGain = 45f;
+    [Min(0f)] public float counterPostureGain = 12f;
+    [Range(0f, 99f)] public float postureRecoverValue = 50f;
+    [Min(0f)] public float postureRecoveryRate = 18f;
+    [Min(0f)] public float postureRecoveryDelay = 0.22f;
 
-    [Header("Таймінги атак")]
-    [Tooltip("Скільки секунд ПУЛЬСУЄ червоний телеграф перед замахом (удар долітає через telegraphTime + swingTime)")]
-    public float telegraphTime = 0.8f;
-    [Tooltip("Тривалість останнього ривка-удару")]
-    public float swingTime = 0.2f;
-    [Tooltip("Білий спалах безпосередньо перед ударом (Sekiro-стиль). Саме в нього потрібно тиснути ПКМ — це останні частки секунди перед влучанням")]
-    public float parryFlashTime = 0.28f;
-    [Tooltip("Пауза між звичайними ударами")]
-    public float attackCooldown = 1.6f;
-    [Tooltip("Телеграф перед блискавкою (за ТЗ 0.5–0.8 с)")]
-    public float lightningTelegraphTime = 1.2f;
-    [Tooltip("Скільки секунд блискавка летить до землі")]
-    public float beamWindup = 0.35f;
-    [Tooltip("Скільки секунд бос стоїть оглушений")]
-    public float stunDuration = 5f;
+    [Header("Таймінги")]
+    [Min(0.2f)] public float telegraphTime = 0.64f;
+    [Min(0.05f)] public float swingTime = 0.2f;
+    [Min(0f)] public float delayedWindupExtra = 0.25f;
+    [Min(0f)] public float spinWindupReduction = 0.13f;
+    [Min(0f)] public float attackCooldown = 0.65f;
+    [Min(0.1f)] public float counterWindowDuration = 1.0f;
+    [Min(0f)] public float counterResetDelay = 0.45f;
+    [Range(0.5f, 0.8f)] public float lightningTelegraphTime = 0.75f;
+    [Min(0.05f)] public float beamWindup = 0.2f;
+    [Min(0.1f)] public float stunDuration = 5f;
 
-    [Header("Рух і дистанції")]
-    [Tooltip("На якій відстані бос зупиняється перед гравцем")]
-    public float standDistance = 2.9f;
-    [Tooltip("Швидкість руху боса")]
-    public float moveSpeed = 3f;
-
-    [Header("Кольори телеграфів")]
-    public Color attackTelegraphColor = new Color(1f, 0.2f, 0.15f);  // червоний
-    public Color lightningColor = new Color(0.35f, 0.80f, 1f);       // синій
-    public Color stunColor = new Color(1f, 0.84f, 0.3f);             // золото
-
-    [Header("Криві анімацій (easing)")]
-    [Tooltip("Крива замаху/удару — різкий старт, м'який фініш")]
+    [Header("Рух")]
+    [Min(1f)] public float standDistance = 2.75f;
+    [Min(0.1f)] public float moveSpeed = 3f;
+    [Min(0f)] public float retreatDistance = 0.85f;
+    [Min(0.1f)] public float retreatDuration = 0.42f;
     public AnimationCurve strikeEase;
-    [Tooltip("Крива повернення у вихідну позу")]
     public AnimationCurve returnEase;
 
-    // --- стан (не налаштовувати) ---
-    public bool stunned;
-    public bool dead;
-    public bool playerAlive = true;
-    float posture;
-    Coroutine battleRoutine;
-    Coroutine stunRoutine;
-    Color baseBossColor, baseWeaponColor;
-    Vector3 baseScale;
+    [Header("Кольори")]
+    public Color attackTelegraphColor = new Color(1f, 0.2f, 0.15f);
+    public Color lightningColor = FX.LightningBlue;
+    public Color stunColor = new Color(1f, 0.84f, 0.3f);
+
+    public bool stunned { get; private set; }
+    public bool dead { get; private set; }
+    public float Posture { get; private set; }
+    public bool CounterWindowOpen { get; private set; }
+    public bool HasQueuedCounterReady => CounterWindowOpen && counterQueued;
+
+    public enum GroundAttack { Unavailable, Counter, Deflected }
+
+    // Кадри замаху й контакту визначені за траєкторією леза в кожному кліпі.
+    static readonly (string state, float contact, float ready, float raisePortion, float lunge, float recoil)[] Swings =
+    {
+        ("Slash1", 0.50f, 0.39f, 0.74f, 0.42f, 0.42f),
+        ("Slash2", 0.42f, 0.28f, 0.52f, 0.48f, 0.48f),
+        ("Spin",   0.60f, 0.51f, 1.00f, 0.44f, 0.51f)
+    };
+    const string Idle = "Idle";
+    Material bodyMaterial, bladeMaterial;
+    Color baseBody, baseBlade;
+    GameObject lightningBeam;
+    Coroutine battle, stunTimer;
+    bool executing;
+    bool lightningInFlight;
+    bool lightningReversed;
+    bool preparingMelee;
+    bool deflectedThisSwing;
+    bool counterInProgress;
+    bool counterPreparing;
+    bool counterQueued;
+    float counterResetAt;
+    int parryStreak;
+    const int ParriesBeforeRetreat = 2;
+
+    bool CanFight => !dead && !stunned && player != null && player.alive;
+
+    void Awake()
+    {
+        var body = GetComponent<Rigidbody>();
+        body.useGravity = false;
+        body.isKinematic = true;
+
+        if (anim == null) anim = GetComponentInChildren<Animator>();
+        if (anim != null) anim.applyRootMotion = false;
+        if (bossRenderer != null)
+        {
+            bodyMaterial = bossRenderer.material;
+            baseBody = bodyMaterial.color;
+        }
+        if (weaponRenderer != null)
+        {
+            bladeMaterial = weaponRenderer.material;
+            baseBlade = bladeMaterial.color;
+        }
+
+        if (strikeEase == null || strikeEase.length == 0)
+            strikeEase = AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);
+        if (returnEase == null || returnEase.length == 0)
+            returnEase = AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);
+    }
 
     void Start()
     {
-        baseBossColor = bossRenderer.material.color;
-        baseWeaponColor = weaponRenderer.material.color;
-        baseScale = transform.localScale;
-        if (strikeEase == null || strikeEase.length == 0) strikeEase = MakeEaseOut();
-        if (returnEase == null || returnEase.length == 0) returnEase = AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);
-        if (anim == null) anim = GetComponentInChildren<Animator>();
-        if (anim != null) anim.CrossFade("Idle", 0.3f);
-        if (ui != null) ui.SetPosture(0f);
-        battleRoutine = StartCoroutine(BattleLoop());
+        PlayPose(Idle, 0.1f);
+        ui?.SetPosture(0f);
+        battle = StartCoroutine(BattleLoop());
     }
 
-    void Update()
+    void LateUpdate()
     {
-        if (dead) return;
-        // Під час оглушення бос пульсує золотом
-        if (stunned)
-        {
-            float pulse = 0.75f + 0.25f * Mathf.Sin(Time.time * 9f);
-            bossRenderer.material.color = stunColor * pulse;
-        }
+        if (stunned && !dead && bodyMaterial != null)
+            bodyMaterial.color = Color.Lerp(baseBody, stunColor, 0.75f + 0.25f * Mathf.Sin(Time.time * 9f));
     }
 
-    bool CanContinue() => !dead && playerAlive && !stunned;
-
-    // ------- Головний цикл бою -------
     IEnumerator BattleLoop()
     {
-        yield return new WaitForSeconds(1f);   // стартова пауза
-        while (CanContinue())
+        yield return new WaitForSeconds(0.65f);
+        while (CanFight)
         {
-            // Три швидкі звичайні удари
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < Swings.Length && CanFight; i++)
             {
-                yield return NormalAttack(i);
-                if (!CanContinue()) yield break;
-                yield return new WaitForSeconds(attackCooldown);
-                if (!CanContinue()) yield break;
+                yield return Approach();
+                if (!CanFight) yield break;
+                yield return MeleeAttack(i);
+                if (!CanFight) yield break;
+                if (parryStreak == ParriesBeforeRetreat)
+                {
+                    yield return Retreat();
+                    if (!CanFight) yield break;
+                    yield return CounterOpening();
+                }
+                else
+                {
+                    yield return WaitBetweenAttacks(attackCooldown, parryStreak == 0);
+                }
             }
-            // Важка грозова атака
+
+            if (!CanFight) yield break;
+            yield return Approach();
+            if (!CanFight) yield break;
+            parryStreak = 0;
+            lightningReversed = false;
             yield return LightningAttack();
-            if (!CanContinue()) yield break;
-            yield return new WaitForSeconds(1.4f);
+            if (!CanFight) yield break;
+            yield return WaitBetweenAttacks(0.85f, !lightningReversed);
         }
     }
 
-    // Підійти до гравця на потрібну дистанцію
+    IEnumerator Retreat()
+    {
+        if (retreatDistance <= 0f) yield break;
+
+        int walk = FindPose("Walk");
+        Vector3 origin = transform.position;
+        Vector3 end = origin - transform.forward * retreatDistance;
+        float start = Time.time;
+        float t = 0f;
+        while (CanFight && t < 1f)
+        {
+            t = Mathf.Clamp01((Time.time - start) / retreatDuration);
+            transform.position = Vector3.Lerp(origin, end, Mathf.SmoothStep(0f, 1f, t));
+            SamplePose(walk, Mathf.Lerp(0.85f, 0.20f, t));
+            yield return null;
+        }
+        if (CanFight)
+        {
+            fx?.SmallDust(end);
+            PlayPose(Idle, 0.12f);
+        }
+    }
+
+    IEnumerator CounterOpening()
+    {
+        counterResetAt = 0f;
+        counterPreparing = false;
+        CounterWindowOpen = true;
+        ui?.SetCombatCue("КОНТРАТАКА  ·  ЛКМ", stunColor);
+        float closesAt = Time.time + counterWindowDuration;
+        while (CanFight && (Time.time < closesAt || counterInProgress || Time.time < counterResetAt))
+        {
+            if (Time.time >= closesAt) CloseCounterWindow();
+            yield return null;
+        }
+        CloseCounterWindow();
+        if (counterResetAt > 0f) ui?.ClearCombatCue();
+        counterResetAt = 0f;
+    }
+
+    void CloseCounterWindow()
+    {
+        if (!CounterWindowOpen) return;
+        CounterWindowOpen = false;
+        counterQueued = false;
+        ui?.ClearCombatCue();
+    }
+
+    public GroundAttack BeginGroundAttack(bool parryActive)
+    {
+        if (!CanFight) return GroundAttack.Unavailable;
+        if (CounterWindowOpen)
+        {
+            CloseCounterWindow();
+            counterInProgress = true;
+            return GroundAttack.Counter;
+        }
+        if (TryQueueCounter(parryActive) || parryActive || !preparingMelee || deflectedThisSwing)
+            return GroundAttack.Unavailable;
+
+        deflectedThisSwing = true;
+        return GroundAttack.Deflected;
+    }
+
+    public bool TryQueueCounter(bool parryActive)
+    {
+        if (!CanFight) return false;
+        if (!counterPreparing && !CounterWindowOpen && !(preparingMelee && parryActive && parryStreak == ParriesBeforeRetreat - 1))
+            return false;
+
+        counterQueued = true;
+        return true;
+    }
+
+    public void ResolveGroundAttack(GroundAttack attack, Vector3 playerBladeTip)
+    {
+        if (!CanFight) return;
+
+        if (attack == GroundAttack.Counter && counterInProgress)
+        {
+            Vector3 impact = Vector3.Lerp(transform.position + Vector3.up * 1.3f, playerBladeTip, 0.35f);
+            fx?.BladeClash(impact, (transform.position - player.transform.position + Vector3.up).normalized);
+            fx?.HitStop(0.075f, 0.13f);
+            fx?.AddShake(0.3f);
+            fx?.DamageText("КОНТРАТАКА!", transform.position + Vector3.up * 2.9f, stunColor, 22f);
+            AddPosture(counterPostureGain);
+            if (CanFight)
+            {
+                PlayPose("Stagger", 0.07f);
+                ui?.SetCombatCue("БОС ЗБИТИЙ З РИТМУ", stunColor);
+            }
+        }
+        else if (attack == GroundAttack.Deflected && preparingMelee)
+        {
+            fx?.BladeClash(playerBladeTip, (player.transform.position - transform.position + Vector3.up).normalized);
+            fx?.HitStop(0.055f, 0.18f);
+            fx?.AddShake(0.17f);
+            fx?.DamageText("БОС ВІДБИВ УДАР", player.transform.position + Vector3.up * 2.5f, Color.white, 18f);
+        }
+    }
+
+    public void EndCounter()
+    {
+        if (!counterInProgress) return;
+        counterInProgress = false;
+        counterResetAt = Time.time + counterResetDelay;
+        if (CanFight) PlayPose(Idle, 0.12f);
+    }
+
+    IEnumerator WaitBetweenAttacks(float duration, bool canRecover)
+    {
+        if (!canRecover || Posture <= 0f || postureRecoveryRate <= 0f || duration <= postureRecoveryDelay)
+        {
+            yield return new WaitForSeconds(duration);
+            yield break;
+        }
+
+        float startPosture = Posture;
+        float recoveryAt = Time.time + postureRecoveryDelay;
+        float endsAt = Time.time + duration;
+        while (CanFight && Time.time < endsAt)
+        {
+            if (Time.time >= recoveryAt)
+            {
+                Posture = Mathf.Max(0f, startPosture - (Time.time - recoveryAt) * postureRecoveryRate);
+                ui?.SetPosture(Posture / 100f, Posture > 0f);
+            }
+            yield return null;
+        }
+        if (CanFight)
+        {
+            Posture = Mathf.Max(0f, startPosture - (duration - postureRecoveryDelay) * postureRecoveryRate);
+            ui?.SetPosture(Posture / 100f);
+        }
+    }
+
     IEnumerator Approach()
     {
-        float stepDist = 0f;
-        Vector3 lastPos = transform.position;
-        bool walking = false;
-        while (CanContinue())
-        {
-            Vector3 toPlayer = player.transform.position - transform.position;
-            toPlayer.y = 0f;
-            if (toPlayer.magnitude <= standDistance) break;
-            if (!walking)
-            {
-                walking = true;
-                if (anim != null) anim.CrossFade("Walk", 0.25f);
-            }
-            transform.position += toPlayer.normalized * moveSpeed * Time.deltaTime;
-            transform.position = new Vector3(transform.position.x, 0f, transform.position.z);
+        Vector3 target = player.transform.position;
+        target.y = transform.position.y;
+        Vector3 direction = target - transform.position;
+        if (direction.sqrMagnitude > 0.001f)
+            transform.rotation = Quaternion.LookRotation(direction);
+        if (direction.magnitude <= standDistance + 0.02f) yield break;
 
-            // Пил з-під ніг, поки бос крокує до гравця
-            stepDist += Vector3.Distance(lastPos, transform.position);
-            lastPos = transform.position;
-            if (stepDist >= 1.3f)
-            {
-                stepDist = 0f;
-                fx.SmallDust(transform.position + Vector3.down * 0.05f);
-            }
+        Vector3 end = target - direction.normalized * standDistance;
+        PlayPose("Walk", 0.16f);
+        while (CanFight && (end - transform.position).sqrMagnitude > 0.0001f)
+        {
+            transform.position = Vector3.MoveTowards(transform.position, end, moveSpeed * Time.deltaTime);
             yield return null;
         }
-        if (walking && anim != null) anim.CrossFade("Idle", 0.2f);
     }
 
-    // ------- Звичайний удар: пульсуючий телеграф → замах → удар -------
-    IEnumerator NormalAttack(int idx)
+    IEnumerator MeleeAttack(int index)
     {
-        yield return Approach();
-        if (!CanContinue()) yield break;
-
-        // Анімація замаху стартує разом із телеграфом
-        // (три різні удари, щоб бій не виглядав механічним)
-        string attackState = (idx % 3 == 0) ? "Slash1" : (idx % 3 == 1) ? "Slash2" : "Spin";
-        if (anim != null) anim.CrossFade(attackState, 0.1f);
-
-        // ТЕЛЕГРАФ у дві фази (як у Sekiro):
-        //  ФАЗА 1 — червоний пульс (повідомий, 4 Гц): "приготуйся"
-        //  ФАЗА 2 — БІЛИЙ СПАЛАХ (останні parryFlashTime секунд ДО влучання):
-        //           "ТИСНИ ПКМ ЗАРАЗ". Білий тримається крізь весь ривок.
-        //  Червоне кільце на підлозі розширюється рівно до моменту удару.
-        weaponRenderer.material.color = attackTelegraphColor;
-        if (fx != null) fx.SpawnRing(transform.position + Vector3.down * 0.05f, attackTelegraphColor, 2.6f, telegraphTime + swingTime);
-
-        // Моментом удару є кінець ривка: telegraphTime + swingTime
-        float flashStart = Mathf.Max(0f, telegraphTime + swingTime - parryFlashTime);
-
-        float t = 0f;
-        while (t < telegraphTime)
+        var move = Swings[index];
+        int pose = FindPose(move.state);
+        float windup = index switch
         {
-            if (t < flashStart)
+            1 => telegraphTime + delayedWindupExtra,
+            2 => Mathf.Max(0.2f, telegraphTime - spinWindupReduction),
+            _ => telegraphTime
+        };
+        float duration = windup + swingTime;
+        float impactAt = Time.time + duration;
+        float swingStart = impactAt - swingTime;
+        float parryStart = impactAt - player.parryWindow;
+        bool showParryCue = PlayerCombat.TrainingMode;
+        bool swingStarted = false;
+        Vector3 origin = transform.position;
+        Vector3 end = origin + transform.forward * move.lunge;
+
+        preparingMelee = true;
+        deflectedThisSwing = false;
+        if (showParryCue) fx?.SpawnRing(origin, attackTelegraphColor, 3.4f, duration);
+        while (Time.time < impactAt && CanFight)
+        {
+            float elapsed = duration - (impactAt - Time.time);
+            float progress = elapsed < windup
+                ? Mathf.SmoothStep(0f, move.ready, Mathf.InverseLerp(0f, windup * move.raisePortion, elapsed))
+                : Mathf.SmoothStep(move.ready, move.contact, Mathf.InverseLerp(windup, duration, elapsed));
+            SamplePose(pose, progress);
+            if (showParryCue)
             {
-                // ФАЗА 1: червоний повільний пульс
-                float pulse = 0.45f + 0.4f * Mathf.PingPong(t * 4f, 1f); // 0.45..0.85, ~2 Гц
-                bossRenderer.material.color = Color.Lerp(baseBossColor, attackTelegraphColor, pulse);
-                weaponRenderer.material.color = Color.Lerp(baseWeaponColor, attackTelegraphColor, 0.65f + 0.3f * Mathf.PingPong(t * 4f, 1f));
+                if (Time.time >= parryStart)
+                    Tint(Color.white, 0.95f);
+                else
+                    Tint(attackTelegraphColor, 0.5f + 0.32f * Mathf.PingPong(elapsed * 7f, 1f));
             }
-            else
+
+            if (Time.time >= swingStart)
             {
-                // ФАЗА 2: білий спалах — візуальна підказка для парирування
-                float k = Mathf.SmoothStep(0.15f, 1f, (t - flashStart) / Mathf.Max(0.01f, telegraphTime - flashStart));
-                bossRenderer.material.color = Color.Lerp(baseBossColor, Color.white, k);
-                weaponRenderer.material.color = Color.Lerp(baseWeaponColor, Color.white, k);
+                if (!swingStarted)
+                {
+                    swingStarted = true;
+                    fx?.SwordSwing();
+                    SetTrail(true);
+                }
+                float t = Mathf.InverseLerp(swingStart, impactAt, Time.time);
+                transform.position = Vector3.Lerp(origin, end, strikeEase.Evaluate(t));
             }
             yield return null;
-            t += Time.deltaTime;
         }
-        if (!CanContinue()) { RestoreColors(); yield break; }
 
-        // Білий тримається крізь весь ривок — після спалаху гравець не мусить гадати
-        bossRenderer.material.color = Color.white;
-        weaponRenderer.material.color = Color.white;
+        if (!CanFight) yield break;
+        preparingMelee = false;
+        SamplePose(pose, move.contact);
+        transform.position = end;
 
-        // Останній ривок до гравця (з trail) — удар "пришитий" до кінця ривка,
-        // тобто до моменту, коли меч у кліпі реально опускається
-        if (weaponTrail != null) weaponTrail.emitting = true;
-        Vector3 startPos = transform.position;
-        Vector3 lungeEnd = startPos + ForwardToPlayer() * 0.55f;
-        yield return TweenBody(startPos, lungeEnd, transform.localScale, transform.localScale, swingTime, strikeEase);
-        if (CanContinue() && player != null) player.ReceiveMeleeHit();
-        if (weaponTrail != null) weaponTrail.emitting = false;
+        // Оновити кістки в кадрі влучання, перш ніж вимірювати положення леза.
+        Transform strikingBlade = null;
+        if (pose != 0 && weaponRenderer != null)
+        {
+            anim.Update(0f);
+            strikingBlade = weaponRenderer.transform;
+        }
 
-        // Повернення на вихідну позицію + відновлення кольорів (і тіла, і меча!)
+        bool parried = player.ReceiveMeleeHit(strikingBlade);
+        if (!CanFight) yield break;
+        parryStreak = parried ? parryStreak + 1 : 0;
+        counterPreparing = parryStreak == ParriesBeforeRetreat;
+        if (counterPreparing) ui?.SetCombatCue("КОНТРАТАКА  ·  ЛКМ", stunColor);
+        else counterQueued = false;
+
+        if (parried)
+        {
+            SetTrail(false);
+            yield return new WaitForSeconds(0.028f);
+            if (!CanFight) yield break;
+        }
+
         RestoreColors();
-        yield return TweenBody(lungeEnd, startPos, transform.localScale, transform.localScale, 0.3f, returnEase);
+        if (parried) PlayPose("Stagger", 0.07f);
+        const float recoverTime = 0.38f;
+        float recoverAt = Time.time + recoverTime;
+        while (Time.time < recoverAt && CanFight)
+        {
+            float t = 1f - (recoverAt - Time.time) / recoverTime;
+            if (!parried) SamplePose(pose, Mathf.Lerp(move.contact, 1f, t));
+            SetTrail(!parried && t < 0.2f);
+            transform.position = Vector3.Lerp(end, origin, returnEase.Evaluate(t));
+            if (parried)
+                transform.position -= transform.forward * (move.recoil * Mathf.Sin(t * Mathf.PI));
+            yield return null;
+        }
+        if (!CanFight) yield break;
+        transform.position = origin;
+        SetTrail(false);
+        PlayPose(Idle, 0.14f);
     }
 
-    // ------- Блискавка: синій телеграф → промінь зверху на гравця -------
     IEnumerator LightningAttack()
     {
-        yield return Approach();
-        if (!CanContinue()) yield break;
-
-        bossRenderer.material.color = lightningColor;
-        weaponRenderer.material.color = lightningColor;
-
-        // Анімація касту під час синього телеграфу
-        if (anim != null) anim.CrossFade("CastSpell", 0.15f);
-        yield return new WaitForSeconds(lightningTelegraphTime);
-        if (!CanContinue()) { RestoreColors(); ResetScale(); yield break; }
-
-        // Промінь б'є точно в поточну позицію гравця
+        int pose = FindPose("CastSpell");
+        const float releaseFrame = 0.60f;
+        const float strikeFrame = 0.73f;
+        float castAt = Time.time;
+        float releaseAt = castAt + lightningTelegraphTime;
         Vector3 ground = player.transform.position;
-        ground.y = 0f;
-        GameObject beam = fx.SpawnBeam(ground, beamWindup);
+        ground.y = transform.position.y;
 
-        yield return new WaitForSeconds(beamWindup * 0.8f);
-        if (!CanContinue()) { RestoreColors(); ResetScale(); if (beam != null) fx.VanishBeam(beam, 0.1f); yield break; }
-
-        // Блискавка торкається землі
-        fx.GroundDust(ground);
-        fx.AddShake(0.6f);
-        fx.SpawnRing(ground, lightningColor, 3.6f, 0.45f);   // ударна хвиля по землі
-        fx.PunchFOV(2.2f);
-
-        bool reversed = player.ReceiveLightningHit();
-        if (reversed)
+        ui?.SetCombatCue("БЛИСКАВКА  ·  СТРИБНИ Й ЗАТИСНИ ЛКМ", lightningColor);
+        fx?.SpawnRing(ground, lightningColor, 3.4f, lightningTelegraphTime + beamWindup);
+        while (Time.time < releaseAt && CanFight)
         {
-            // Блискавка летить назад у боса — велика шкода Posture
-            fx.ReverseBeam(beam, transform.position + Vector3.up * 1.5f);
-            fx.Zap();
-            fx.AddShake(0.45f);
-            fx.DamageText("+" + lightningPostureGain.ToString("0") + " ПОСТУРА",
-                          player.transform.position + Vector3.up * 2.2f, lightningColor, 36f);
-            fx.PunchFOV(2.5f);
-            AddPosture(lightningPostureGain);
+            float t = Mathf.InverseLerp(castAt, releaseAt, Time.time);
+            SamplePose(pose, t * releaseFrame);
+            Tint(lightningColor, 0.65f + 0.35f * Mathf.PingPong(t * 4f, 1f));
+            yield return null;
+        }
+        if (!CanFight) yield break;
+
+        lightningBeam = fx?.SpawnBeam(ground);
+        float beamStart = Time.time;
+        float strikeAt = beamStart + beamWindup;
+        while (Time.time < strikeAt && CanFight)
+        {
+            float t = Mathf.InverseLerp(beamStart, strikeAt, Time.time);
+            SamplePose(pose, Mathf.Lerp(releaseFrame, strikeFrame, t));
+            fx?.PlaceBeam(lightningBeam, ground + Vector3.up * Mathf.Lerp(3.5f, 0f, t));
+            yield return null;
+        }
+        if (!CanFight) yield break;
+
+        SamplePose(pose, strikeFrame);
+        fx?.AddShake(0.45f);
+        if (player.CatchLightning())
+        {
+            if (lightningBeam != null) Destroy(lightningBeam);
+            lightningBeam = null;
+            ui?.SetCombatCue("СПІЙМАНО  ·  ВІДПУСТИ ЛКМ ДО ПРИЗЕМЛЕННЯ", lightningColor);
         }
         else
         {
-            fx.VanishBeam(beam, 0.3f);
+            Vector3 impact = player.IsAirborne ? player.transform.position + Vector3.up : ground;
+            fx?.PlaceBeam(lightningBeam, impact);
+            if (!player.IsAirborne) fx?.GroundDust(ground);
+            LoseLightning();
         }
 
-        // Випрямлення назад
-        RestoreColors();
-        if (anim != null) anim.CrossFade("Idle", 0.25f);
-    }
-
-    void RestoreColors()
-    {
-        bossRenderer.material.color = baseBossColor;
-        weaponRenderer.material.color = baseWeaponColor;
-    }
-
-    // Напрямок до гравця по горизонталі
-    Vector3 ForwardToPlayer()
-    {
-        Vector3 d = player.transform.position - transform.position;
-        d.y = 0f;
-        return d.normalized;
-    }
-
-    // Одночасний рух позиції та масштабу (випад з розтягом)
-    IEnumerator TweenBody(Vector3 fromPos, Vector3 toPos, Vector3 fromScale, Vector3 toScale, float duration, AnimationCurve ease = null)
-    {
-        float t = 0f;
-        while (t < 1f)
+        if (!CanFight) yield break;
+        const float recovery = 0.38f;
+        float recoverAt = Time.time + recovery;
+        while (Time.time < recoverAt && CanFight)
         {
-            t += Time.deltaTime / Mathf.Max(0.01f, duration);
-            float k = ApplyEase(Mathf.Min(t, 1f), ease);
-            transform.position = Vector3.Lerp(fromPos, toPos, k);
-            transform.localScale = Vector3.Lerp(fromScale, toScale, k);
+            float t = 1f - (recoverAt - Time.time) / recovery;
+            SamplePose(pose, Mathf.Lerp(strikeFrame, 1f, t));
             yield return null;
         }
-        transform.position = toPos;
-        transform.localScale = toScale;
+        if (!CanFight) yield break;
+
+        RestoreColors();
+        PlayPose(Idle, 0.12f);
+        while (CanFight && (player.HasLightning || player.IsThrowingLightning || lightningInFlight)) yield return null;
     }
 
-    // Застосувати криву easing до прогресу 0..1 (без кривої — лінійно)
-    static float ApplyEase(float k, AnimationCurve ease)
+    public void BeginLightningThrow()
     {
-        return (ease != null && ease.length > 0) ? ease.Evaluate(k) : k;
+        ui?.ClearCombatCue();
     }
 
-    // Крива "різкий старт, м'який фініш" для ударів
-    static AnimationCurve MakeEaseOut()
+    public void ReverseLightning(Vector3 origin, Vector3 direction)
     {
-        return new AnimationCurve(
-            new Keyframe(0f, 0f),
-            new Keyframe(0.3f, 0.85f),
-            new Keyframe(1f, 1f));
+        if (!CanFight) return;
+        lightningInFlight = true;
+        if (fx != null)
+            fx.LaunchLightning(origin, direction, transform.position + Vector3.up * 1.45f, OnLightningImpact);
+        else
+            OnLightningImpact();
     }
 
-    void ResetScale()
+    void OnLightningImpact()
     {
-        transform.localScale = baseScale;
+        lightningInFlight = false;
+        if (!CanFight) return;
+        lightningReversed = true;
+        fx?.Zap();
+        fx?.AddShake(0.38f);
+        fx?.DamageText("БЛИСКАВКУ ВІДБИТО!", transform.position + Vector3.up * 2.9f, lightningColor, 24f);
+        AddPosture(lightningPostureGain);
     }
 
-    // ------- Posture та оглушення -------
+    public void LoseLightning()
+    {
+        fx?.VanishBeam(lightningBeam, 0.26f);
+        lightningBeam = null;
+        ui?.ClearCombatCue();
+    }
+
     public void AddPosture(float amount)
     {
-        if (dead) return;
-        posture = Mathf.Clamp(posture + amount, 0f, postureMax());
-        if (ui != null) ui.SetPosture(posture / postureMax());
-        if (posture >= postureMax()) TriggerStun();
-    }
+        if (!CanFight) return;
+        Posture = Mathf.Clamp(Posture + amount, 0f, 100f);
+        ui?.SetPosture(Posture / 100f);
+        if (Posture < 100f) return;
 
-    float postureMax() { return 100f; }
-
-    void TriggerStun()
-    {
-        if (stunned || dead) return;
         stunned = true;
-        if (weaponTrail != null) weaponTrail.emitting = false;
-        ResetScale();
-        if (anim != null) anim.CrossFade("Stagger", 0.15f);   // сгорблена поза оглушення
-        if (battleRoutine != null) StopCoroutine(battleRoutine);
-        stunRoutine = StartCoroutine(StunTimer());
-        if (ui != null) ui.ShowCenter("ОГЛУШЕННЯ!\nДобий боса — ЛКМ", stunColor);
+        StopBattle();
+        PlayPose("Stagger", 0.09f);
+        stunTimer = StartCoroutine(StunTimer());
+        ui?.ShowCenter("ОГЛУШЕННЯ!\nДобий боса — ЛКМ", stunColor);
     }
 
     IEnumerator StunTimer()
     {
         yield return new WaitForSeconds(stunDuration);
-        if (dead) yield break;
+        stunTimer = null;
         stunned = false;
-        posture = postureRecoverValue;
-        if (ui != null) { ui.SetPosture(posture / postureMax()); ui.HideCenter(); }
+        parryStreak = 0;
+        Posture = postureRecoverValue;
+        ui?.SetPosture(Posture / 100f);
+        ui?.HideCenter();
         RestoreColors();
-        if (anim != null) anim.CrossFade("Idle", 0.25f);
-        battleRoutine = StartCoroutine(BattleLoop());
+        PlayPose(Idle, 0.17f);
+        if (CanFight) battle = StartCoroutine(BattleLoop());
     }
 
-    // Фінальний удар гравця (ЛКМ під час оглушення)
-    public void Execute()
+    public bool TryBeginExecution()
     {
-        if (!stunned || dead) return;
+        if (!stunned || dead || executing || !player.alive) return false;
+        executing = true;
+        if (stunTimer != null) StopCoroutine(stunTimer);
+        stunTimer = null;
+        ui?.HideCenter();
+        return true;
+    }
+
+    public void FinishExecution()
+    {
+        if (!executing || dead) return;
         dead = true;
-        if (weaponTrail != null) weaponTrail.emitting = false;
-        ResetScale();
-        fx.AddShake(0.7f);
-        fx.HitStop(0.45f, 0.08f);   // довге кінематографічне слоу-мо на добиванні
-        fx.PunchFOV(4.5f);
-        fx.SpawnRing(transform.position + Vector3.down * 1.45f, stunColor, 4.5f, 0.6f);
-        fx.DamageText("ДОБИТО!", transform.position + Vector3.up * 3.2f, stunColor, 46f);
-        if (ui != null) ui.ShowCenter("ПЕРЕМОГА!\nНатисни R — заново", new Color(0.4f, 1f, 0.5f));
-        RestoreColors();
-        bossRenderer.material.color = new Color(0.25f, 0.2f, 0.2f);
-        if (anim != null) anim.CrossFade("Death", 0.1f);   // анімація смерті (падає на землю)
-        else StartCoroutine(FallRoutine());
+        stunned = false;
+        executing = false;
+        if (bodyMaterial != null) bodyMaterial.color = new Color(0.29f, 0.20f, 0.20f);
+        PlayPose("Death", 0.09f);
+        fx?.AddShake(0.62f);
+        fx?.HitStop(0.13f, 0.16f);
+        fx?.PunchFOV(3.2f);
+        fx?.SpawnRing(transform.position, stunColor, 4.2f, 0.55f);
+        ui?.ShowCenter("ПЕРЕМОГА!\nНатисни R — заново", new Color(0.4f, 1f, 0.5f));
     }
 
-    IEnumerator FallRoutine()
-    {
-        Quaternion start = transform.rotation;
-        Quaternion target = Quaternion.Euler(0f, -90f, -80f);
-        float t = 0f;
-        while (t < 1f)
-        {
-            t += Time.deltaTime / 0.7f;
-            transform.rotation = Quaternion.Slerp(start, target, t);
-            yield return null;
-        }
-    }
-
-    // Гравець загинув — боївський цикл зупиняється
     public void OnPlayerDefeated()
     {
-        playerAlive = false;
+        StopBattle();
+        if (stunTimer != null) StopCoroutine(stunTimer);
+        stunTimer = null;
+        stunned = false;
+        PlayPose(Idle, 0.15f);
+    }
+
+    void StopBattle()
+    {
+        if (battle != null) StopCoroutine(battle);
+        battle = null;
+        preparingMelee = false;
+        counterInProgress = false;
+        counterPreparing = false;
+        counterQueued = false;
+        counterResetAt = 0f;
+        CloseCounterWindow();
+        SetTrail(false);
+        LoseLightning();
+        ui?.SetPosture(Posture / 100f);
+        RestoreColors();
+    }
+
+    int FindPose(string state)
+    {
+        int key = Animator.StringToHash("Base Layer." + state);
+        return anim != null && anim.runtimeAnimatorController != null && anim.HasState(0, key) ? key : 0;
+    }
+
+    void SamplePose(int key, float progress)
+    {
+        if (key == 0) return;
+        anim.speed = 0f;
+        anim.Play(key, 0, Mathf.Clamp01(progress));
+    }
+
+    void PlayPose(string state, float blend)
+    {
+        int key = FindPose(state);
+        if (key == 0) return;
+        anim.speed = 1f;
+        anim.CrossFadeInFixedTime(key, blend, 0);
+    }
+
+    void SetTrail(bool emitting)
+    {
+        if (weaponTrail != null) weaponTrail.emitting = emitting;
+    }
+
+    void Tint(Color color, float strength)
+    {
+        if (bodyMaterial != null) bodyMaterial.color = Color.Lerp(baseBody, color, strength);
+        if (bladeMaterial != null) bladeMaterial.color = Color.Lerp(baseBlade, color, strength);
+    }
+
+    void OnDestroy()
+    {
+        if (bodyMaterial != null) Destroy(bodyMaterial);
+        if (bladeMaterial != null) Destroy(bladeMaterial);
+    }
+
+    void RestoreColors()
+    {
+        if (bodyMaterial != null) bodyMaterial.color = baseBody;
+        if (bladeMaterial != null) bladeMaterial.color = baseBlade;
     }
 }
